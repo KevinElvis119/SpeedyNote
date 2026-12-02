@@ -409,6 +409,11 @@ private slots:
     void showPdfSourcesDialog(DocumentViewport* viewport);
     void updatePdfSourceUi(DocumentViewport* viewport);
     void showExportDialog();
+#ifdef Q_OS_ANDROID
+    /// Android: after an export, offer to share it or save it to a local folder.
+    void offerAndroidExportDestination(const QString& filePath, const QString& mimeType,
+                                       const QString& suggestedName);
+#endif
     void applySubToolbarValuesToViewport(ToolType tool);  // Phase D: Apply subtoolbar presets to viewport (via signals)
     void applyAllSubToolbarValuesToViewport(DocumentViewport* viewport);  // Phase D: Apply ALL tool presets directly
     /// Push the Highlighter's four global settings into a viewport. Called from
@@ -665,6 +670,11 @@ private:
     
     // Toolbar extraction: NavigationBar (Phase A)
     NavigationBar *m_navigationBar = nullptr;
+
+#ifdef Q_OS_ANDROID
+    /// Whether the persisted fullscreen state has been applied to this window.
+    bool m_androidFullscreenRestored = false;
+#endif
     
     // Toolbar extraction: Toolbar (Phase B)
     Toolbar *m_toolbar = nullptr;

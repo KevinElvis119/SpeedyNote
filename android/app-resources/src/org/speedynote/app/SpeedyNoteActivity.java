@@ -69,6 +69,52 @@ public class SpeedyNoteActivity extends QtActivity {
     }
     
     /**
+     * Enter or leave immersive fullscreen at the Android window level.
+     *
+     * Qt's showFullScreen() reaches the same place, but calling it during a
+     * cold start is timing sensitive: the immersive flags only stick once the
+     * window is attached, so the persisted restart state is applied through
+     * this method from C++ instead.
+     *
+     * @param enabled true to hide the status/navigation bars, false to show them
+     */
+    public static void setFullscreen(boolean enabled) {
+        final SpeedyNoteActivity activity = sInstance;
+        if (activity == null) {
+            Log.w(TAG, "setFullscreen: Activity not available");
+            return;
+        }
+        activity.runOnUiThread(() -> {
+            try {
+                final android.view.Window window = activity.getWindow();
+                if (window == null) {
+                    return;
+                }
+                // Use the legacy systemUiVisibility flags: they are what Qt's
+                // own showFullScreen() path ends up setting (the window dump
+                // shows BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE), and they keep
+                // working on API 35. WindowInsetsController.hide() alone did not
+                // survive the cold-start window setup here.
+                final View decor = window.getDecorView();
+                int flags = decor.getSystemUiVisibility();
+                if (enabled) {
+                    flags |= View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY;
+                } else {
+                    flags &= ~(View.SYSTEM_UI_FLAG_FULLSCREEN
+                            | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                            | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY);
+                }
+                decor.setSystemUiVisibility(flags);
+                Log.d(TAG, "setFullscreen: " + enabled + " flags=" + flags);
+            } catch (Exception e) {
+                Log.e(TAG, "setFullscreen failed", e);
+            }
+        });
+    }
+
+    /**
      * Check if the system is in dark mode.
      * Called from C++ via JNI to sync Qt's palette with Android's system theme.
      * 
@@ -195,6 +241,12 @@ public class SpeedyNoteActivity extends QtActivity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         Log.d(TAG, "onActivityResult: requestCode=" + requestCode + ", resultCode=" + resultCode);
         
+        // Export destination picker (share vs save to a local folder)
+        if (SaveHelper.handleActivityResult(this, requestCode, resultCode, data)) {
+            Log.d(TAG, "SaveHelper handled the result");
+            return;
+        }
+
         // First, let our PDF helper try to handle it
         if (PdfFileHelper.handleActivityResult(requestCode, resultCode, data)) {
             Log.d(TAG, "PdfFileHelper handled the result");

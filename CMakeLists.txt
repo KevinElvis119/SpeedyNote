@@ -1094,6 +1094,7 @@ if(ANDROID)
     set(ANDROID_PLATFORM_SOURCES
         source/android/PdfPickerAndroid.cpp
         source/android/AndroidShareHelper.cpp
+        source/android/AndroidFullscreenHelper.cpp
         source/ui/dialogs/SaveDocumentDialog.cpp  # BUG-A002: Touch-friendly save dialog
     )
 endif()

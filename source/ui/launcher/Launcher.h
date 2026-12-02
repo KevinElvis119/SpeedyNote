@@ -161,6 +161,12 @@ private:
     void setupExportProgress();
     void onExportProgress(const QString& currentFile, int current, int total, int queuedJobs);
     void onExportJobComplete(const BatchOps::BatchResult& result, const QString& outputDir);
+#ifdef Q_OS_ANDROID
+    /// Android: after a batch export, share the files or save them to a folder.
+    void offerAndroidBatchExportDestination(const QStringList& filePaths,
+                                            const QString& mimeType,
+                                            const QString& chooserTitle);
+#endif
     void onExportDetailsRequested();
     
     // === Batch Import (Phase 3) ===

@@ -112,6 +112,8 @@
 // ============================================================================
 
 #include "android/PdfPickerAndroid.h"
+#include "android/AndroidShareHelper.h"
+#include "android/AndroidFullscreenHelper.h"
 
 #elif defined(Q_OS_IOS)
 #include "ui/dialogs/SaveDocumentDialog.h"
@@ -3454,14 +3456,9 @@ void MainWindow::showExportDialog()
                 return;
             }
 #ifdef Q_OS_ANDROID
-            QJniObject activity = QNativeInterface::QAndroidApplication::context();
-            QJniObject::callStaticMethod<void>(
-                "org/speedynote/app/ShareHelper",
-                "shareFile",
-                "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;)V",
-                activity.object<jobject>(),
-                QJniObject::fromString(outputPath).object<jstring>(),
-                QJniObject::fromString("application/octet-stream").object<jstring>());
+            offerAndroidExportDestination(
+                outputPath, QStringLiteral("application/octet-stream"),
+                QFileInfo(outputPath).fileName());
 #elif defined(Q_OS_IOS)
             IOSShareHelper::shareFile(
                 outputPath, "application/octet-stream", tr("Share Notebook Package"));
@@ -3536,17 +3533,10 @@ void MainWindow::showExportDialog()
         
         if (result.success) {
 #ifdef Q_OS_ANDROID
-            // Android: Share the exported PDF via share sheet
-            QJniObject activity = QNativeInterface::QAndroidApplication::context();
-            QJniObject::callStaticMethod<void>(
-                "org/speedynote/app/ShareHelper",
-                "shareFileWithTitle",
-                "(Landroid/app/Activity;Ljava/lang/String;Ljava/lang/String;Ljava/lang/String;)V",
-                activity.object<jobject>(),
-                QJniObject::fromString(outputPath).object<jstring>(),
-                QJniObject::fromString("application/pdf").object<jstring>(),
-                QJniObject::fromString(tr("Share PDF")).object<jstring>()
-            );
+            // Android: share the PDF, or keep it on the device without sharing.
+            offerAndroidExportDestination(
+                outputPath, QStringLiteral("application/pdf"),
+                QFileInfo(outputPath).fileName());
 #elif defined(Q_OS_IOS)
             IOSShareHelper::shareFile(outputPath, "application/pdf", tr("Share PDF"));
 #else
@@ -3564,6 +3554,36 @@ void MainWindow::showExportDialog()
         }
     }
 }
+
+#ifdef Q_OS_ANDROID
+void MainWindow::offerAndroidExportDestination(const QString& filePath,
+                                               const QString& mimeType,
+                                               const QString& suggestedName)
+{
+    // Share sheet stays the first option; "Save to Device" is the local-path
+    // export added for Android. The file exists either way (it was written to
+    // the app cache by the export above), and the SAF picker copies it out.
+    const QFileInfo info(filePath);
+    const QString name = suggestedName.isEmpty() ? info.fileName() : suggestedName;
+
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Information);
+    box.setWindowTitle(tr("Export Complete"));
+    box.setText(tr("Exported \"%1\".").arg(name));
+    box.setInformativeText(
+        tr("Share it with another app, or save it to a folder on this device."));
+    QPushButton* shareButton = box.addButton(tr("Share"), QMessageBox::AcceptRole);
+    QPushButton* saveButton = box.addButton(tr("Save to Device"), QMessageBox::ActionRole);
+    box.addButton(tr("Done"), QMessageBox::RejectRole);
+    box.exec();
+
+    if (box.clickedButton() == shareButton) {
+        AndroidShareHelper::shareFile(filePath, mimeType, tr("Share"));
+    } else if (box.clickedButton() == saveButton) {
+        AndroidShareHelper::saveFileToLocal(filePath, mimeType, name);
+    }
+}
+#endif // Q_OS_ANDROID
 
 // ============================================================================
 // Phase E.2: OutlinePanel Update for Document
@@ -5057,6 +5077,7 @@ void MainWindow::changeEvent(QEvent *event) {
     if (event->type() == QEvent::WindowStateChange && m_navigationBar) {
         m_navigationBar->setFullscreenChecked(isFullScreen());
     }
+
     QMainWindow::changeEvent(event);
 }
 
@@ -5084,6 +5105,15 @@ void MainWindow::toggleFullscreen() {
     if (m_navigationBar) {
         m_navigationBar->setFullscreenChecked(goingFullscreen);
     }
+#ifdef Q_OS_ANDROID
+    // Qt's window state is the source of truth for the UI, but applying the
+    // immersive flags at the Android window level keeps the bars in sync even
+    // when Qt's state change is applied asynchronously.
+    AndroidFullscreenHelper::applyFullscreen(goingFullscreen);
+    // Remember the choice so the next launch can restore it (Android only).
+    QSettings("SpeedyNote", "App")
+        .setValue(QStringLiteral("android/fullscreen"), goingFullscreen);
+#endif
 }
 
 void MainWindow::showJumpToPageDialog() {
@@ -8672,6 +8702,37 @@ void MainWindow::showEvent(QShowEvent *event) {
     QMainWindow::showEvent(event);
 #ifdef Q_OS_IOS
     QTimer::singleShot(0, []{ IOSPlatformHelper::disableEditMenuOverlay(); });
+#endif
+#ifdef Q_OS_ANDROID
+    if (!m_androidFullscreenRestored) {
+        m_androidFullscreenRestored = true;
+        const bool restoreFullscreen = QSettings("SpeedyNote", "App")
+            .value(QStringLiteral("android/fullscreen"), false).toBool();
+        if (restoreFullscreen) {
+            // Android only applies the immersive flags to a window that is
+            // already attached, so a 0 ms timer from showEvent is too early and
+            // gets reset by the show sequence. Give the window a moment, and
+            // keep window-state events from persisting "not fullscreen"
+            // meanwhile (see changeEvent()).
+            // Cold start is timing sensitive on Android. Re-enter fullscreen
+            // through a real state transition (normal -> fullscreen) once the
+            // window has settled: calling showFullScreen() from showEvent only
+            // flips Qt's internal flag, and the Android window keeps showing
+            // the system bars.
+            QTimer::singleShot(700, this, [this]() {
+                if (isFullScreen()) {
+                    showNormal();   // force a transition instead of a no-op
+                }
+                QTimer::singleShot(150, this, [this]() {
+                    showFullScreen();
+                    AndroidFullscreenHelper::applyFullscreen(true);
+                    if (m_navigationBar) {
+                        m_navigationBar->setFullscreenChecked(true);
+                    }
+                });
+            });
+        }
+    }
 #endif
 }
 

@@ -1824,7 +1824,8 @@ void Launcher::onExportJobComplete(const BatchOps::BatchResult& result, const QS
     }
     
 #ifdef Q_OS_ANDROID
-    // On Android, trigger share sheet with exported files
+    // On Android the exported files stay in the app cache; offer both the
+    // system share sheet and saving them to a local folder.
     if (!successfulOutputs.isEmpty() && AndroidShareHelper::isAvailable()) {
         // Determine MIME type from first output file
         QString firstOutput = successfulOutputs.first();
@@ -1843,7 +1844,7 @@ void Launcher::onExportJobComplete(const BatchOps::BatchResult& result, const QS
                 : tr("Share %1 Notebooks").arg(successfulOutputs.size());
         }
         
-        AndroidShareHelper::shareMultipleFiles(successfulOutputs, mimeType, chooserTitle);
+        offerAndroidBatchExportDestination(successfulOutputs, mimeType, chooserTitle);
     }
 #elif defined(Q_OS_IOS)
     if (!successfulOutputs.isEmpty() && IOSShareHelper::isAvailable()) {
@@ -1869,6 +1870,37 @@ void Launcher::onExportJobComplete(const BatchOps::BatchResult& result, const QS
     Q_UNUSED(successfulOutputs)
 #endif
 }
+
+#ifdef Q_OS_ANDROID
+void Launcher::offerAndroidBatchExportDestination(const QStringList& filePaths,
+                                                  const QString& mimeType,
+                                                  const QString& chooserTitle)
+{
+    QMessageBox box(this);
+    box.setIcon(QMessageBox::Information);
+    box.setWindowTitle(tr("Export Complete"));
+    box.setText(tr("%n file(s) exported.", "", filePaths.size()));
+    box.setInformativeText(
+        tr("Share them with another app, or save them to a folder on this device."));
+    QPushButton* shareButton = box.addButton(tr("Share"), QMessageBox::AcceptRole);
+    QPushButton* saveButton = box.addButton(tr("Save to Folder"), QMessageBox::ActionRole);
+    box.addButton(tr("Done"), QMessageBox::RejectRole);
+    box.exec();
+
+    if (box.clickedButton() == shareButton) {
+        AndroidShareHelper::shareMultipleFiles(filePaths, mimeType, chooserTitle);
+    } else if (box.clickedButton() == saveButton) {
+        QStringList mimeTypes;
+        mimeTypes.reserve(filePaths.size());
+        for (const QString& path : filePaths) {
+            mimeTypes.append(path.endsWith(".pdf", Qt::CaseInsensitive)
+                                 ? QStringLiteral("application/pdf")
+                                 : QStringLiteral("application/octet-stream"));
+        }
+        AndroidShareHelper::saveFilesToLocal(filePaths, mimeTypes);
+    }
+}
+#endif // Q_OS_ANDROID
 
 void Launcher::onExportDetailsRequested()
 {

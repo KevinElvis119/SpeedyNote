@@ -51,6 +51,38 @@ void shareFile(const QString& filePath, const QString& mimeType, const QString& 
 void shareMultipleFiles(const QStringList& filePaths, const QString& mimeType, const QString& chooserTitle);
 
 /**
+ * @brief Ask the user where to save one exported file, then save it there.
+ *
+ * Opens the Storage Access Framework "create document" picker. The file is
+ * copied into the chosen location by Java while the URI permission is valid,
+ * so the caller may delete its temporary copy afterwards.
+ *
+ * This is the Android-only "export to a local path" counterpart to shareFile();
+ * the export flow offers both. The picker is asynchronous: the return value
+ * only reports whether the picker could be launched.
+ *
+ * @param filePath      Absolute path of the already-exported file
+ * @param mimeType      MIME type (e.g. "application/pdf")
+ * @param suggestedName Filename proposed in the picker
+ * @return true when the picker was launched, false on other platforms or failure
+ */
+bool saveFileToLocal(const QString& filePath, const QString& mimeType,
+                     const QString& suggestedName);
+
+/**
+ * @brief Ask for one folder and copy every exported file into it.
+ *
+ * Uses SAF ACTION_OPEN_DOCUMENT_TREE, so batch export can keep all produced
+ * files on the device without sharing each one individually.
+ *
+ * @param filePaths Absolute paths of the exported files
+ * @param mimeTypes One MIME type per path (empty entries fall back to
+ *                  application/octet-stream)
+ * @return true when the picker was launched, false on other platforms or failure
+ */
+bool saveFilesToLocal(const QStringList& filePaths, const QStringList& mimeTypes);
+
+/**
  * @brief Check if Android sharing is available.
  * @return true on Android, false on other platforms.
  */
