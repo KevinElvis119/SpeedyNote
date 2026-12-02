@@ -11,13 +11,14 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android%20%7C%20iPadOS-brightgreen)]()
 [![Qt](https://img.shields.io/badge/Qt-6.x-41CD52?logo=qt)]()
+[![Website](https://img.shields.io/badge/Website-speedynote.org-blue)](https://www.speedynote.org)
 
 
 <a href="https://flathub.org/en/apps/org.speedynote.SpeedyNote"><img src="https://flathub.org/assets/badges/flathub-badge-i-en.png" alt="Get it on Flathub" height="54"></a>
 &nbsp;&nbsp;
 <a href="https://hellogithub.com/repository/alpha-liu-01/SpeedyNote"><img src="https://abroad.hellogithub.com/v1/widgets/recommend.svg?rid=e86680d007424ab59d68d5e787ad5c12&claim_uid=e5oCIWstjbEUv9D" alt="Featured｜HelloGitHub" height="54"></a>
 
-[English](../../README.md) • [中文](./README_zh_Hans.md)
+[English](../../README.md) • [中文](./README_zh_Hans.md) • [Português](../pt_BR/README_pt_BR.md)
 
 </div>
 
@@ -100,7 +101,7 @@
 | **Windows** | Windows 7 SP1         | Windows 11       |
 | **macOS**   | macOS 12                | macOS 15+        |
 | **Linux**   | Ubuntu 22.04 / Fedora 38 | 任何支持 Qt 6.4+ 的系统 |
-| **Android** | Android 9 (API 28)       | Android 13+      |
+| **Android** | Android 8.0 (API 26)     | Android 13+      |
 | **iPadOS**  | iPadOS 16.0              | iPadOS 17+       |
 
 **硬件：** 任何 x86_64 或 ARM64 CPU。已在 Intel Core i5 470UM（2010）、赛扬 N4000、高通骁龙 7c Gen 2、瑞芯微 RK3399 上测试
@@ -109,7 +110,7 @@
 
 #### Windows / macOS / Linux / Android
 
-从 **[GitHub Releases](https://github.com/alpha-liu-01/SpeedyNote/releases)** 或官方网站下载最新版本。
+从 **[GitHub Releases](https://github.com/alpha-liu-01/SpeedyNote/releases)** 或**[官方网站](https://www.speedynote.org)**下载最新版本。
 
 | 平台            | 包格式               |
 | ------------- | ----------------- |
@@ -160,9 +161,9 @@ cd SpeedyNote
 
 ### 详细构建指南
 
-- [Windows 构建指南](./docs/build_docs/SpeedyNote_Windows_Build_en.md)
-- [macOS 构建指南](./docs/build_docs/SpeedyNote_Darwin_Build_en.md)  # 暂时无效
-- [Android 构建指南](./docs/build_docs/ANDROID_BUILD_GUIDE.md)
+- [Windows 构建指南](./SpeedyNote_Windows_Build_zh-Hans.md)
+- [macOS 构建指南](./SpeedyNote_Darwin_Build_zh-Hans.md)
+- [Android 构建指南](../build_docs/ANDROID_BUILD_GUIDE.md)
 
 ---
 
@@ -212,7 +213,7 @@ SpeedyNote 采用 **GNU General Public License v3.0** 许可证。
 - ✅ 允许商业使用（Play Store 版本）
 - 📋 衍生作品必须也采用 GPL v3
 
-详见 [LICENSE](../LICENSE)。
+详见 [LICENSE](../../LICENSE)。
 
 ### 第三方库
 

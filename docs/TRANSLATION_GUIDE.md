@@ -16,8 +16,12 @@ SpeedyNote uses Qt's Linguist toolchain: strings in the C++ source are marked wi
 | Chinese Simplified | `zh` | Fully supported |
 | Spanish | `es` | Partially translated — help welcome |
 | French | `fr` | Partially translated — help welcome |
+| German | `de` | Partially translated — help welcome |
+| Portuguese (Brazil) | `pt` | Partially translated — help welcome |
 
 Any other language not listed above is not yet started.
+
+Portuguese uses `resources/translations/app_pt.ts` with `<TS language="pt_BR">`, so Qt's `pt_BR` locale picks it up through the usual `pt_BR` → `pt` fallback chain.
 
 ---
 

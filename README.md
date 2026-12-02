@@ -11,12 +11,13 @@
 [![License: GPL v3](https://img.shields.io/badge/License-GPLv3-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
 [![Platform](https://img.shields.io/badge/Platform-Windows%20%7C%20Linux%20%7C%20macOS%20%7C%20Android%20%7C%20iPadOS-brightgreen)]()
 [![Qt](https://img.shields.io/badge/Qt-6.x-41CD52?logo=qt)]()
+[![Website](https://img.shields.io/badge/Website-speedynote.org-blue)](https://www.speedynote.org)
 
 <a href="https://flathub.org/en/apps/org.speedynote.SpeedyNote"><img src="https://flathub.org/assets/badges/flathub-badge-i-en.png" alt="Get it on Flathub" height="54"></a>
 &nbsp;&nbsp;
 <a href="https://hellogithub.com/repository/alpha-liu-01/SpeedyNote"><img src="https://abroad.hellogithub.com/v1/widgets/recommend.svg?rid=e86680d007424ab59d68d5e787ad5c12&claim_uid=e5oCIWstjbEUv9D" alt="Featured｜HelloGitHub" height="54"></a>
 
-[English](#features) • [中文](./docs/zh_Hans/README_zh_Hans.md)
+[English](#features) • [中文](./docs/zh_Hans/README_zh_Hans.md) • [Português](./docs/pt_BR/README_pt_BR.md)
 
 </div>
 
@@ -52,7 +53,7 @@
 
 ### Document Modes
 
-- **Paged Notebooks** - traditional page-by-page notes (`.snb)
+- **Paged Notebooks** - traditional page-by-page notes (`.snb`)
 - **Edgeless Canvas** - infinite whiteboard with lazy-loading tiles (`.snb)
 - **PDF Backgrounds** - annotate PDFs with clickable internal links
 - **Sharing** - `.snbx` note bundles allows easy cross-platform note sharing. 
@@ -100,7 +101,7 @@
 | **Windows** | Windows 7 SP1          | Windows 11       |
 | **macOS**   | macOS 12                 | macOS 15+        |
 | **Linux**   | Ubuntu 22.04 / Fedora 38 | Any with Qt 6.4+ |
-| **Android** | Android 9 (API 28)       | Android 13+      |
+| **Android** | Android 8.0 (API 26)     | Android 13+      |
 | **iPadOS**  | iPadOS 16.0              | iPadOS 17+       |
 
 **Hardware:** Any x86_64 or ARM64 CPU. Tested on Intel Core i5 470UM (2010), Celeron N4000, Snapdragon 7c Gen 2, Rockchip RK3399, Apple M4
@@ -109,7 +110,7 @@
 
 #### Windows / macOS / Linux
 
-Download the latest release from **[GitHub Releases](https://github.com/alpha-liu-01/SpeedyNote/releases)** or the official website.
+Download the latest release from **[GitHub Releases](https://github.com/alpha-liu-01/SpeedyNote/releases)** or from the **[official website](https://www.speedynote.org)**.
 
 | Platform      | Package                           |
 | ------------- | --------------------------------- |
