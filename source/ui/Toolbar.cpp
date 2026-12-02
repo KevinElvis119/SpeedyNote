@@ -83,6 +83,12 @@ void Toolbar::setupUi()
     m_straightLineButton->setToolTip(tr("Straight Line Mode (/)"));
     mainLayout->addWidget(m_straightLineButton);
 
+    // --- One-Stroke Shape Snap Toggle ---
+    m_shapeSnapButton = new ToggleButton(this);
+    m_shapeSnapButton->setThemedIcon("shape");
+    m_shapeSnapButton->setToolTip(tr("Shape Snap - hold the pen still after drawing"));
+    mainLayout->addWidget(m_shapeSnapButton);
+
     // --- Lasso (no subtoolbar) ---
     m_lassoButton = new ToolButton(this);
     m_lassoButton->setThemedIcon("rope");
@@ -123,7 +129,7 @@ void Toolbar::setupUi()
 
     m_page1Widgets = {
         m_penExpandable, m_markerExpandable, m_eraserExpandable,
-        m_straightLineButton, m_lassoButton, m_objectImageButton,
+        m_straightLineButton, m_shapeSnapButton, m_lassoButton, m_objectImageButton,
         m_objectLinkButton, m_objectTextButton, m_textExpandable
     };
 
@@ -244,6 +250,9 @@ void Toolbar::connectSignals()
 
     connect(m_straightLineButton, &ToggleButton::toggled,
             this, &Toolbar::straightLineToggled);
+
+    connect(m_shapeSnapButton, &ToggleButton::toggled,
+            this, &Toolbar::shapeSnapToggled);
 
     connect(m_undoButton, &QPushButton::clicked,
             this, &Toolbar::undoClicked);
@@ -431,6 +440,7 @@ void Toolbar::updateTheme(bool darkMode)
 
     // Update plain buttons
     m_straightLineButton->setDarkMode(darkMode);
+    m_shapeSnapButton->setDarkMode(darkMode);
     m_lassoButton->setDarkMode(darkMode);
     m_objectImageButton->setDarkMode(darkMode);
     m_objectLinkButton->setDarkMode(darkMode);
@@ -678,6 +688,13 @@ void Toolbar::setStraightLineMode(bool enabled)
     m_straightLineButton->blockSignals(true);
     m_straightLineButton->setChecked(enabled);
     m_straightLineButton->blockSignals(false);
+}
+
+void Toolbar::setShapeSnapEnabled(bool enabled)
+{
+    m_shapeSnapButton->blockSignals(true);
+    m_shapeSnapButton->setChecked(enabled);
+    m_shapeSnapButton->blockSignals(false);
 }
 
 void Toolbar::onTabChanged(int newTabId, int oldTabId)

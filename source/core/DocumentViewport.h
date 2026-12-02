@@ -773,6 +773,28 @@ public:
      * @brief Check if straight line mode is enabled.
      */
     bool straightLineMode() const { return m_straightLineMode; }
+
+    // ===== One-Stroke Shape Snap =====
+
+    /**
+     * @brief Enable or disable hold-to-shape snapping (global, like the eraser
+     * undo grouping setting).
+     *
+     * When enabled, a Pen stroke that stops moving while the pen is still down
+     * is matched against the preset shapes after @ref shapeSnapHoldMs; on a
+     * confident match the in-progress stroke is replaced by the fitted preset
+     * before the pen is lifted. A failed match leaves the freehand stroke
+     * untouched.
+     */
+    static void setShapeSnapEnabled(bool enabled);
+    static bool shapeSnapEnabled();
+
+    /// How long the pen must rest before recognition runs (clamped to 300..800 ms).
+    static void setShapeSnapHoldMs(int ms);
+    static int shapeSnapHoldMs();
+
+    /// Cancel a pending/in-progress snap and restore the freehand stroke.
+    void cancelShapeSnap();
     
     // ===== Auto-Highlight Mode (Phase D) =====
 
@@ -3161,6 +3183,13 @@ private:
     QPointF m_straightLineStart;            ///< Start point (document coords for edgeless, page coords for paged)
     QPointF m_straightLinePreviewEnd;       ///< Current preview end point
     int m_straightLinePageIndex = -1;       ///< Page index for paged mode straight line
+
+    // One-stroke shape snap (global enable/hold time, per-viewport gesture state)
+    static bool s_shapeSnapEnabled;         ///< Hold-to-shape snapping enabled globally
+    static int s_shapeSnapHoldMs;           ///< Rest time before recognition (300..800 ms)
+    QTimer* m_shapeSnapTimer = nullptr;     ///< Fires when the pen rests mid-stroke
+    bool m_strokeSnapped = false;           ///< In-progress stroke was replaced by a shape
+    QVector<StrokePoint> m_preSnapPoints;   ///< Freehand points, kept so a snap can be undone
     
     // Lasso Selection Tool (Task 2.10)
     struct LassoSelection {
@@ -4275,6 +4304,14 @@ private:
      * For edgeless mode, handles tile splitting if the line crosses tile boundaries.
      */
     void createStraightLineStroke(const QPointF& start, const QPointF& end);
+
+    // ===== One-Stroke Shape Snap =====
+
+    /// (Re)arm the rest timer after the pen produced another point.
+    void armShapeSnapTimer();
+
+    /// Rest timer callback: try to replace the in-progress stroke with a shape.
+    void onShapeSnapTimeout();
     
     // ===== Lasso Selection Tool (Task 2.10) =====
     

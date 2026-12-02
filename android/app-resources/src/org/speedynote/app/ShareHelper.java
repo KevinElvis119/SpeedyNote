@@ -24,8 +24,12 @@ import java.util.ArrayList;
 public class ShareHelper {
     private static final String TAG = "ShareHelper";
     
-    // FileProvider authority - must match AndroidManifest.xml
-    private static final String FILE_PROVIDER_AUTHORITY = "org.speedynote.app.fileprovider";
+    // FileProvider authority - must match AndroidManifest.xml. The manifest uses
+    // ${applicationId}, so derive the authority from the running package instead
+    // of hardcoding it: dev/test builds install under a different applicationId.
+    private static String fileProviderAuthority(android.content.Context context) {
+        return context.getPackageName() + ".fileprovider";
+    }
     
     /**
      * Share a file using Android's native share sheet.
@@ -55,7 +59,7 @@ public class ShareHelper {
         try {
             // Get a content:// URI for the file using FileProvider
             // This grants temporary read permission to the receiving app
-            Uri uri = FileProvider.getUriForFile(activity, FILE_PROVIDER_AUTHORITY, file);
+            Uri uri = FileProvider.getUriForFile(activity, fileProviderAuthority(activity), file);
             
             Log.d(TAG, "shareFile: Sharing " + filePath + " as " + uri.toString());
             
@@ -111,7 +115,7 @@ public class ShareHelper {
         }
         
         try {
-            Uri uri = FileProvider.getUriForFile(activity, FILE_PROVIDER_AUTHORITY, file);
+            Uri uri = FileProvider.getUriForFile(activity, fileProviderAuthority(activity), file);
             
             Log.d(TAG, "shareFileWithTitle: Sharing " + filePath + " as " + uri.toString());
             
@@ -182,7 +186,7 @@ public class ShareHelper {
                     continue;
                 }
                 
-                Uri uri = FileProvider.getUriForFile(activity, FILE_PROVIDER_AUTHORITY, file);
+                Uri uri = FileProvider.getUriForFile(activity, fileProviderAuthority(activity), file);
                 uris.add(uri);
                 Log.d(TAG, "shareMultipleFiles: Added " + filePath + " as " + uri.toString());
             }

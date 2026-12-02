@@ -362,7 +362,9 @@ void OcrWorker::processPage(const QString& pageId,
     QVector<VectorStroke> filtered;
     filtered.reserve(strokes.size());
     for (const auto& stroke : strokes) {
-        if (!suppressedStrokeIds.contains(stroke.id))
+        // Snapped preset shapes are ink, not handwriting: feeding a rectangle or
+        // arrow to the recogniser would only produce spurious text.
+        if (stroke.shapeId.isEmpty() && !suppressedStrokeIds.contains(stroke.id))
             filtered.append(stroke);
     }
 
@@ -544,7 +546,8 @@ void OcrWorker::processBatch(const QVector<QString>& pageIds,
         const auto& strokes = strokeSets[i];
         filtered.reserve(strokes.size());
         for (const auto& stroke : strokes) {
-            if (!suppressed.contains(stroke.id))
+            // See processPage: preset shapes are excluded from OCR.
+            if (stroke.shapeId.isEmpty() && !suppressed.contains(stroke.id))
                 filtered.append(stroke);
         }
 

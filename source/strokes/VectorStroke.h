@@ -40,6 +40,18 @@ struct VectorStroke {
     /// eraser's broad phase is O(1) per stroke instead of walking every point.
     /// Negative until computed; maxHalfWidth() then falls back to a scan.
     qreal cachedMaxHalfWidth = -1.0;
+
+    // ===== Shape geometry hints =====
+    // A snapped preset shape is an ordinary stroke, but its outline needs a
+    // different ribbon treatment than freehand ink: a closed outline must not
+    // get round end caps (and its joins have to wrap), and a polygon must not
+    // be Catmull-Rom smoothed or its corners would be rounded off. Both flags
+    // default to the freehand behaviour, so old files and ordinary strokes are
+    // unchanged. They are optional JSON keys: older builds ignore them and
+    // still load the stroke as a normal polyline.
+    bool closed = false;            ///< Closed outline: no end caps, cyclic joins
+    bool smooth = true;             ///< Apply Catmull-Rom smoothing when rendering
+    QString shapeId;                ///< Source preset id (empty = freehand)
     
     /**
      * @brief Default constructor.
@@ -506,6 +518,16 @@ struct VectorStroke {
             pointsArray.append(pt.toJson());
         }
         obj["points"] = pointsArray;
+        // Optional shape hints, written only when they differ from freehand.
+        if (closed) {
+            obj["closed"] = true;
+        }
+        if (!smooth) {
+            obj["smooth"] = false;
+        }
+        if (!shapeId.isEmpty()) {
+            obj["shape"] = shapeId;
+        }
         return obj;
     }
     
@@ -519,6 +541,9 @@ struct VectorStroke {
         stroke.id = obj["id"].toString();
         stroke.color = QColor(obj["color"].toString());
         stroke.baseThickness = obj["thickness"].toDouble(5.0);
+        stroke.closed = obj["closed"].toBool(false);
+        stroke.smooth = obj["smooth"].toBool(true);
+        stroke.shapeId = obj["shape"].toString();
         
         // Generate UUID if missing (for backwards compatibility)
         if (stroke.id.isEmpty()) {

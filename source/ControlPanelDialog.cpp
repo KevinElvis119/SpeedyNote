@@ -398,6 +398,12 @@ void ControlPanelDialog::applyChanges()
                           : DocumentViewport::EraserUndoGrouping::PerGesture);
     }
 
+    if (shapeSnapHoldSpin) {
+        const int holdMs = shapeSnapHoldSpin->value();
+        settings.setValue("tools/shapeSnapHoldMs", holdMs);
+        DocumentViewport::setShapeSnapHoldMs(holdMs);
+    }
+
     if (ocrCjkGridModeCheck)
         settings.setValue("ocrCjkGridMode", ocrCjkGridModeCheck->isChecked());
 
@@ -1187,6 +1193,31 @@ void ControlPanelDialog::createToolsTab()
     eraserLayout->addRow(eraserUndoHint);
 
     layout->addWidget(eraserGroup);
+
+    // --- Shape snap settings group ---
+    QGroupBox *shapeSnapGroup = new QGroupBox(tr("Shape Snap"), toolsTab);
+    QFormLayout *shapeSnapLayout = new QFormLayout(shapeSnapGroup);
+
+    shapeSnapHoldSpin = new QSpinBox(shapeSnapGroup);
+    shapeSnapHoldSpin->setRange(300, 800);
+    shapeSnapHoldSpin->setSingleStep(50);
+    shapeSnapHoldSpin->setSuffix(tr(" ms"));
+    shapeSnapHoldSpin->setValue(
+        qBound(300, settings.value("tools/shapeSnapHoldMs", 500).toInt(), 800));
+    shapeSnapLayout->addRow(tr("Rest time before a shape is recognised:"), shapeSnapHoldSpin);
+
+    QLabel *shapeSnapHint = new QLabel(
+        tr("When the pen stops moving after drawing, the stroke is replaced by "
+           "the closest preset shape (line, arrow, rectangle, ellipse, triangle, "
+           "diamond, hexagon or star). Keep the pen on the page for this long; "
+           "if nothing matches, the freehand stroke is kept. Turn the feature on "
+           "or off with the shape button on the toolbar."),
+        shapeSnapGroup);
+    shapeSnapHint->setWordWrap(true);
+    shapeSnapHint->setStyleSheet("color: gray; font-size: 11px;");
+    shapeSnapLayout->addRow(shapeSnapHint);
+
+    layout->addWidget(shapeSnapGroup);
 
     // --- OCR settings group ---
     QGroupBox *ocrGroup = new QGroupBox(tr("OCR (Handwriting Recognition)"), toolsTab);

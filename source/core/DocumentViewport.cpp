@@ -12,6 +12,7 @@
 #include "MarkdownNote.h"           // Phase M.2: For markdown note creation
 #include "../ui/MenuPopup.h"
 #include "../layers/VectorLayer.h"
+#include "../shapes/ShapeRecognizer.h"
 #include "../pdf/PdfProvider.h"     // Use abstract interface, not concrete impl
 #include "../objects/ImageObject.h"
 #include "../objects/LinkObject.h"
@@ -297,6 +298,13 @@ DocumentViewport::DocumentViewport(QWidget* parent)
         }
     });
     
+    // One-stroke shape snap: the stylus stops producing move events while it
+    // rests on the page, so a timer is the only way to notice the pause. It is
+    // restarted on every accepted point and fires once per rest.
+    m_shapeSnapTimer = new QTimer(this);
+    m_shapeSnapTimer->setSingleShot(true);
+    connect(m_shapeSnapTimer, &QTimer::timeout, this, &DocumentViewport::onShapeSnapTimeout);
+
     // Initialize PDF cache capacity based on default layout mode
     updatePdfCacheCapacity();
 }
@@ -874,6 +882,10 @@ void DocumentViewport::setCurrentTool(ToolType tool)
 
     ToolType previousTool = m_currentTool;
     m_currentTool = tool;
+
+    if (tool != ToolType::Pen) {
+        cancelShapeSnap();
+    }
     
     // CR-2B-1: Disable straight line mode when switching to Eraser or Lasso
     // (straight lines only work with Pen and Marker)
@@ -1049,6 +1061,12 @@ void DocumentViewport::setStraightLineMode(bool enabled)
         return;
     }
     
+    // Straight-line mode bypasses normal stroke capture, so a pending shape
+    // snap can never complete; drop it rather than leave a stale timer.
+    if (enabled) {
+        cancelShapeSnap();
+    }
+
     // If disabling while drawing, cancel the current straight line
     if (!enabled && m_isDrawingStraightLine) {
         m_isDrawingStraightLine = false;
@@ -1064,6 +1082,121 @@ void DocumentViewport::setStraightLineMode(bool enabled)
     
     m_straightLineMode = enabled;
     emit straightLineModeChanged(enabled);
+}
+
+// ===== One-Stroke Shape Snap =====
+
+void DocumentViewport::setShapeSnapEnabled(bool enabled)
+{
+    s_shapeSnapEnabled = enabled;
+}
+
+bool DocumentViewport::shapeSnapEnabled()
+{
+    return s_shapeSnapEnabled;
+}
+
+void DocumentViewport::setShapeSnapHoldMs(int ms)
+{
+    s_shapeSnapHoldMs = qBound(300, ms, 800);
+}
+
+int DocumentViewport::shapeSnapHoldMs()
+{
+    return s_shapeSnapHoldMs;
+}
+
+void DocumentViewport::armShapeSnapTimer()
+{
+    if (!m_shapeSnapTimer || !s_shapeSnapEnabled) {
+        return;
+    }
+    // Only Pen strokes snap: markers/highlighters are annotation fills, and
+    // the rectangle/ellipse/star presets are ink shapes.
+    if (!m_isDrawing || m_strokeSnapped || m_straightLineMode
+        || m_currentTool != ToolType::Pen) {
+        return;
+    }
+    m_shapeSnapTimer->start(s_shapeSnapHoldMs);
+}
+
+void DocumentViewport::cancelShapeSnap()
+{
+    if (m_shapeSnapTimer) {
+        m_shapeSnapTimer->stop();
+    }
+    if (!m_strokeSnapped) {
+        m_preSnapPoints.clear();
+        return;
+    }
+    // Put the freehand stroke back: nothing was committed yet, so this is
+    // enough to make the snap disappear without touching undo.
+    m_currentStroke.points = m_preSnapPoints;
+    m_currentStroke.closed = false;
+    m_currentStroke.smooth = true;
+    m_currentStroke.shapeId.clear();
+    m_currentStroke.updateBoundingBox();
+    m_preSnapPoints.clear();
+    m_strokeSnapped = false;
+    resetCurrentStrokeCache();
+    update();
+}
+
+void DocumentViewport::onShapeSnapTimeout()
+{
+    if (!s_shapeSnapEnabled || !m_document) {
+        return;
+    }
+    if (!m_isDrawing || m_strokeSnapped || m_currentTool != ToolType::Pen
+        || m_straightLineMode) {
+        return;
+    }
+    if (m_currentStroke.points.size() < 4) {
+        return;
+    }
+
+    // A deliberate shape is long enough on screen to be worth replacing; this
+    // also stops a paused dot or a tiny tick from snapping.
+    qreal pathLength = 0.0;
+    for (int i = 1; i < m_currentStroke.points.size(); ++i) {
+        pathLength += QLineF(m_currentStroke.points[i - 1].pos,
+                             m_currentStroke.points[i].pos).length();
+    }
+    if (pathLength * m_zoomLevel < 40.0) {
+        return;
+    }
+
+    const ShapeFitResult fit = ShapeRecognizer::recognize(m_currentStroke.points);
+    if (!fit.matched || fit.points.size() < 2) {
+        return;     // No confident match: keep the freehand stroke untouched.
+    }
+
+    m_preSnapPoints = m_currentStroke.points;
+    QVector<StrokePoint> shapePoints;
+    shapePoints.reserve(fit.points.size());
+    for (const QPointF& p : fit.points) {
+        StrokePoint sp;
+        sp.pos = p;
+        sp.pressure = 1.0;      // Preset shapes have a uniform outline width
+        sp.timestamp = 0;
+        shapePoints.append(sp);
+    }
+    m_currentStroke.points = shapePoints;
+    m_currentStroke.closed = fit.closed;
+    m_currentStroke.smooth = fit.smooth;
+    m_currentStroke.shapeId = fit.shapeId;
+    m_currentStroke.updateBoundingBox();
+    m_strokeSnapped = true;
+
+    // The preview pixmap still holds the freehand ink; rebuild it from the
+    // shape so the pen-up commit paints exactly what the user sees.
+    resetCurrentStrokeCache();
+    update();
+
+#ifdef SPEEDYNOTE_DEBUG
+    qDebug() << "Shape snap:" << fit.shapeId << "score" << fit.score
+             << "rotation" << fit.rotationDeg;
+#endif
 }
 
 // ===== Object Mode Setters (Phase D) =====
@@ -6326,6 +6459,11 @@ void DocumentViewport::handlePointerMove(const PointerEvent& pe)
 void DocumentViewport::handlePointerRelease(const PointerEvent& pe)
 {
     if (!m_document) return;
+
+    // Every release ends the rest window, whichever tool branch handles it.
+    if (m_shapeSnapTimer) {
+        m_shapeSnapTimer->stop();
+    }
     
     // Close the eraser's undo batch before any branch can return: the release
     // itself never erases, so this is the end of the pass.
@@ -6508,6 +6646,7 @@ void DocumentViewport::startStroke(const PointerEvent& pe)
         pt.pressure = useFixedPressure ? 1.0 : applyPenPressureFloor(pe.pressure);
         pt.timestamp = pe.timestamp;
         m_currentStroke.points.append(pt);
+        armShapeSnapTimer();
         return;
     }
     
@@ -6535,6 +6674,9 @@ void DocumentViewport::startStroke(const PointerEvent& pe)
 void DocumentViewport::continueStroke(const PointerEvent& pe)
 {
     if (!m_isDrawing || !m_document) return;
+    // After the stroke was snapped to a preset shape the geometry is final;
+    // further movement is ignored until the pen is lifted.
+    if (m_strokeSnapped) return;
     
     // Task 2.8: Marker uses fixed pressure (1.0) for consistent thickness.
     // Pen applies the active preset's min-width floor (baked into pressure).
@@ -6570,6 +6712,7 @@ void DocumentViewport::continueStroke(const PointerEvent& pe)
         pt.pressure = effectivePressure;
         pt.timestamp = pe.timestamp;
         m_currentStroke.points.append(pt);
+        armShapeSnapTimer();
         
         // Dirty region update for edgeless (document coords → viewport coords)
         // Use current stroke thickness (may be pen or marker)
@@ -6611,6 +6754,14 @@ void DocumentViewport::continueStroke(const PointerEvent& pe)
 void DocumentViewport::finishStroke()
 {
     if (!m_isDrawing) return;
+
+    // The stroke is about to be committed (snapped or freehand); the rest timer
+    // must not fire afterwards, and the freehand backup is no longer needed.
+    if (m_shapeSnapTimer) {
+        m_shapeSnapTimer->stop();
+    }
+    m_strokeSnapped = false;
+    m_preSnapPoints.clear();
     
     // Don't save empty strokes
     if (m_currentStroke.points.isEmpty()) {
@@ -6700,6 +6851,13 @@ void DocumentViewport::finishStrokeEdgeless()
         // Create local stroke (convert from document coords to tile-local)
         VectorStroke localStroke = m_currentStroke;  // Copy base properties (color, width, etc.)
         localStroke.id = QUuid::createUuid().toString(QUuid::WithoutBraces);  // New unique ID for each segment
+        // A preset shape cut at a tile boundary is no longer that shape: the
+        // piece is ordinary ink, so it must get end caps and no shape metadata.
+        if (segments.size() > 1) {
+            localStroke.closed = false;
+            localStroke.smooth = false;
+            localStroke.shapeId.clear();
+        }
         localStroke.points.clear();
         
         QPointF tileOrigin(seg.coord.first * Document::EDGELESS_TILE_SIZE,
@@ -16725,6 +16883,7 @@ void DocumentViewport::addPointToStroke(const QPointF& pagePos, qreal pressure, 
     pt.pressure = flooredPressure;
     pt.timestamp = timestamp;
     m_currentStroke.points.append(pt);
+    armShapeSnapTimer();
     
     // ========== OPTIMIZATION: Dirty Region Update ==========
     // Only repaint the small region around the new point instead of the entire widget.
@@ -17793,6 +17952,11 @@ void DocumentViewport::finalizeEraserLassoPartial()
 
 DocumentViewport::EraserUndoGrouping DocumentViewport::s_eraserUndoGrouping =
     DocumentViewport::EraserUndoGrouping::PerGesture;
+
+// One-stroke shape snap defaults: enabled, half a second of rest. Persisted by
+// MainWindow / ControlPanelDialog through QSettings like the other tool globals.
+bool DocumentViewport::s_shapeSnapEnabled = true;
+int DocumentViewport::s_shapeSnapHoldMs = 500;
 
 void DocumentViewport::recordEraserUndo(const UndoAction& action)
 {

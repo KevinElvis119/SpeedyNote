@@ -44,6 +44,7 @@ public:
     void setUndoEnabled(bool enabled);
     void setRedoEnabled(bool enabled);
     void setStraightLineMode(bool enabled);
+    void setShapeSnapEnabled(bool enabled);
 
     // Per-tab state management keyed by unique tab IDs (from TabManager)
     void onTabChanged(int newTabId, int oldTabId);
@@ -73,6 +74,7 @@ signals:
     void toolSelected(ToolType tool);
     void objectInsertModeSelected(DocumentViewport::ObjectInsertMode mode);
     void straightLineToggled(bool enabled);
+    void shapeSnapToggled(bool enabled);
     void undoClicked();
     void redoClicked();
     void touchGestureModeChanged(int mode);
@@ -141,6 +143,9 @@ private:
 
     // Non-exclusive toggle
     ToggleButton *m_straightLineButton;
+
+    // Non-exclusive toggle: hold-to-shape snapping
+    ToggleButton *m_shapeSnapButton = nullptr;
 
     // Action buttons
     ActionButton *m_undoButton;

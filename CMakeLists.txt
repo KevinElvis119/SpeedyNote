@@ -882,6 +882,10 @@ set(CORE_SOURCES
     source/core/Page.cpp
     source/core/Document.cpp
     source/core/DocumentViewport.cpp
+    # Shape presets + one-stroke shape recognition (pure geometry; used by
+    # DocumentViewport's hold-to-shape gesture).
+    source/shapes/ShapePresets.cpp
+    source/shapes/ShapeRecognizer.cpp
     source/core/DocumentManager.cpp
     source/core/NotebookLibrary.cpp
     source/core/TouchGestureHandler.cpp
@@ -1215,12 +1219,25 @@ if(ANDROID)
     
     # Generate AndroidManifest.xml with version from CMake, then point
     # the Android deploy tool at the configured copy.
+    #
+    # SPEEDYNOTE_APP_LABEL / SPEEDYNOTE_ANDROID_APP_ID_SUFFIX exist so a dev or
+    # test build can be installed next to a release build on the same device:
+    # a non-empty suffix changes the installed applicationId (e.g. .dev) while
+    # the Java package/namespace stays org.speedynote.app.
+    set(SPEEDYNOTE_APP_LABEL "SpeedyNote" CACHE STRING
+        "Android launcher label (dev builds pass e.g. 'SpeedyNote Dev')")
+    set(SPEEDYNOTE_ANDROID_APP_ID_SUFFIX "" CACHE STRING
+        "Android applicationId suffix for side-by-side installs (e.g. .dev)")
     set(ANDROID_CONFIGURED_DIR "${CMAKE_CURRENT_BINARY_DIR}/android-configured")
     file(COPY "${CMAKE_SOURCE_DIR}/android/app-resources/"
          DESTINATION "${ANDROID_CONFIGURED_DIR}/")
     configure_file(
         "${CMAKE_SOURCE_DIR}/android/app-resources/AndroidManifest.xml.in"
         "${ANDROID_CONFIGURED_DIR}/AndroidManifest.xml"
+        @ONLY)
+    configure_file(
+        "${CMAKE_SOURCE_DIR}/android/app-resources/build.gradle.in"
+        "${ANDROID_CONFIGURED_DIR}/build.gradle"
         @ONLY)
 
     set_target_properties(speedynote PROPERTIES

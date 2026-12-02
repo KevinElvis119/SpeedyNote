@@ -91,5 +91,13 @@ android {
         minSdkVersion qtMinSdkVersion
         targetSdkVersion qtTargetSdkVersion
         ndk.abiFilters = qtTargetAbiList.split(",")
+
+        // Optional suffix for side-by-side dev/test installs (e.g. ".dev").
+        // Empty for normal builds; CMake injects it from
+        // -DSPEEDYNOTE_ANDROID_APP_ID_SUFFIX. The Java package/namespace stays
+        // org.speedynote.app, only the installed applicationId changes.
+        if ("@SPEEDYNOTE_ANDROID_APP_ID_SUFFIX@" != "") {
+            applicationIdSuffix "@SPEEDYNOTE_ANDROID_APP_ID_SUFFIX@"
+        }
     }
 }

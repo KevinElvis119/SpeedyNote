@@ -86,6 +86,7 @@ private:
     QCheckBox *panOutsidePagesCheck = nullptr;
     QCheckBox *ocrCjkGridModeCheck = nullptr;
     QComboBox *eraserUndoGroupingCombo = nullptr;
+    QSpinBox *shapeSnapHoldSpin = nullptr;      ///< Hold time before shape recognition (ms)
     void createToolsTab();
 
     // === Theme tab ===

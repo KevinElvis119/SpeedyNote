@@ -32,8 +32,15 @@
 #   - Docker container running (./android/docker-shell.sh)
 #
 # Output:
-#   android/SpeedyNote.apk  (if --apk or --both)
-#   android/SpeedyNote.aab  (if --aab or --both)
+#   android/SpeedyNote.apk       (if --apk or --both)
+#   android/SpeedyNote-dev.apk   (same, with --dev)
+#   android/SpeedyNote.aab       (if --aab or --both)
+#   android/SpeedyNote-dev.aab   (same, with --dev)
+#
+# Dev variant:
+#   --dev installs a second copy of the app on the same device (label
+#   "SpeedyNote Dev", applicationId org.speedynote.app.dev) so a test build can
+#   coexist with an already installed release build.
 #
 # =============================================================================
 set -e
@@ -47,6 +54,7 @@ BUILD_ARM64=true
 BUILD_ARM32=true
 USE_RELEASE_SIGNING=false
 ENABLE_DEBUG_LOGGING=false
+DEV_VARIANT=false
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -81,6 +89,10 @@ while [ $# -gt 0 ]; do
             ENABLE_DEBUG_LOGGING=true
             shift
             ;;
+        --dev)
+            DEV_VARIANT=true
+            shift
+            ;;
         --help|-h)
             echo "Usage: $0 [--apk|--aab|--both] [--arm64|--arm32] [--release] [--debug]"
             echo ""
@@ -96,6 +108,11 @@ while [ $# -gt 0 ]; do
             echo ""
             echo "Signing options:"
             echo "  --release   Use release keystore instead of debug"
+            echo ""
+            echo "Variant options:"
+            echo "  --dev       Build a side-by-side dev variant"
+            echo "              label 'SpeedyNote Dev', applicationId org.speedynote.app.dev"
+            echo "              (lets it coexist with an installed release build)"
             echo ""
             echo "Debug options:"
             echo "  --debug     Enable debug logging (SPEEDYNOTE_DEBUG)"
@@ -150,6 +167,16 @@ MUPDF_INCLUDE_DIR="${SCRIPT_DIR}/mupdf-build/include"
 MUPDF_ARM64_LIB="${SCRIPT_DIR}/mupdf-build/arm64-v8a/lib"
 MUPDF_ARMV7_LIB="${SCRIPT_DIR}/mupdf-build/armeabi-v7a/lib"
 
+# Output file names (the dev variant gets its own APK/AAB so the two builds do
+# not overwrite each other in the source tree)
+if [ "$DEV_VARIANT" = true ]; then
+    APK_NAME="SpeedyNote-dev.apk"
+    AAB_NAME="SpeedyNote-dev.aab"
+else
+    APK_NAME="SpeedyNote.apk"
+    AAB_NAME="SpeedyNote.aab"
+fi
+
 # Describe selected ABIs
 if [ "$BUILD_ARM64" = true ] && [ "$BUILD_ARM32" = true ]; then
     ABI_DESC="arm64-v8a + armeabi-v7a (both)"
@@ -168,6 +195,7 @@ echo "Qt Host: ${QT_HOST}"
 echo "Build APK: ${BUILD_APK}"
 echo "Build AAB: ${BUILD_AAB}"
 echo "Release signing: ${USE_RELEASE_SIGNING}"
+echo "Dev variant: ${DEV_VARIANT}"
 echo ""
 
 # Check MuPDF is built for selected ABIs
@@ -211,10 +239,15 @@ fi
 echo "=== Configuring with CMake ==="
 
 # Build CMake args
-CMAKE_EXTRA_ARGS=""
+CMAKE_EXTRA_ARGS=()
 if [ "$ENABLE_DEBUG_LOGGING" = true ]; then
     echo "  Debug logging: ENABLED"
-    CMAKE_EXTRA_ARGS="-DENABLE_DEBUG_OUTPUT=ON"
+    CMAKE_EXTRA_ARGS+=("-DENABLE_DEBUG_OUTPUT=ON")
+fi
+if [ "$DEV_VARIANT" = true ]; then
+    echo "  Dev variant: label 'SpeedyNote Dev', applicationId suffix '.dev'"
+    CMAKE_EXTRA_ARGS+=("-DSPEEDYNOTE_APP_LABEL=SpeedyNote Dev")
+    CMAKE_EXTRA_ARGS+=("-DSPEEDYNOTE_ANDROID_APP_ID_SUFFIX=.dev")
 fi
 
 # Determine toolchain and ABI list based on architecture selection.
@@ -247,7 +280,7 @@ cmake \
     -DQT_ANDROID_ABIS="${ANDROID_ABIS}" \
     ${ABI_CMAKE_ARGS} \
     -DMUPDF_INCLUDE_DIR:PATH="${MUPDF_INCLUDE_DIR}" \
-    ${CMAKE_EXTRA_ARGS} \
+    "${CMAKE_EXTRA_ARGS[@]}" \
     -G Ninja \
     "${WORKSPACE_DIR}"
 
@@ -355,8 +388,8 @@ if [ "$BUILD_APK" = true ]; then
         echo "APK: ${APK_PATH}"
         ls -lh "${APK_PATH}"
         
-        cp "${APK_PATH}" "${SCRIPT_DIR}/SpeedyNote.apk"
-        echo "Copied to: ${SCRIPT_DIR}/SpeedyNote.apk"
+        cp "${APK_PATH}" "${SCRIPT_DIR}/${APK_NAME}"
+        echo "Copied to: ${SCRIPT_DIR}/${APK_NAME}"
     else
         echo "WARNING: Could not find APK"
         echo "Check: ${BUILD_DIR}/android-build/build/outputs/apk/"
@@ -395,8 +428,8 @@ if [ "$BUILD_AAB" = true ]; then
         echo "AAB: ${AAB_PATH}"
         ls -lh "${AAB_PATH}"
         
-        cp "${AAB_PATH}" "${SCRIPT_DIR}/SpeedyNote.aab"
-        echo "Copied to: ${SCRIPT_DIR}/SpeedyNote.aab"
+        cp "${AAB_PATH}" "${SCRIPT_DIR}/${AAB_NAME}"
+        echo "Copied to: ${SCRIPT_DIR}/${AAB_NAME}"
     else
         echo "WARNING: Could not find AAB"
         echo "Check: ${BUILD_DIR}/android-build/build/outputs/bundle/"
@@ -418,13 +451,13 @@ else
 fi
 echo ""
 
-if [ "$BUILD_APK" = true ] && [ -f "${SCRIPT_DIR}/SpeedyNote.apk" ]; then
-    echo "APK: ${SCRIPT_DIR}/SpeedyNote.apk"
-    echo "  Install: adb install ${SCRIPT_DIR}/SpeedyNote.apk"
+if [ "$BUILD_APK" = true ] && [ -f "${SCRIPT_DIR}/${APK_NAME}" ]; then
+    echo "APK: ${SCRIPT_DIR}/${APK_NAME}"
+    echo "  Install: adb install ${SCRIPT_DIR}/${APK_NAME}"
 fi
 
-if [ "$BUILD_AAB" = true ] && [ -f "${SCRIPT_DIR}/SpeedyNote.aab" ]; then
-    echo "AAB: ${SCRIPT_DIR}/SpeedyNote.aab"
+if [ "$BUILD_AAB" = true ] && [ -f "${SCRIPT_DIR}/${AAB_NAME}" ]; then
+    echo "AAB: ${SCRIPT_DIR}/${AAB_NAME}"
     if [ "$USE_RELEASE_SIGNING" = true ]; then
         echo "  Ready for Google Play Console upload"
     else

@@ -271,6 +271,102 @@ public:
     };
     
     /**
+     * @brief Build the filled band for a closed outline.
+     *
+     * The band wraps around, so unlike an open stroke it gets no round end
+     * caps: the ring repeats its first point at the end (making the seam zero
+     * width) and takes tangents cyclically so both sides of the seam line up.
+     * Used for snapped closed shapes such as rectangles, ellipses and stars.
+     */
+    static StrokePolygonResult buildClosedStrokePolygon(const VectorStroke& stroke) {
+        StrokePolygonResult result;
+
+        QVector<StrokePoint> pts = stroke.points;
+        // Tolerate a producer that already stored the duplicated closing point.
+        if (pts.size() > 1 && QLineF(pts.last().pos, pts.first().pos).length() < 1e-6) {
+            pts.removeLast();
+        }
+        if (pts.size() < 3) {
+            return result;
+        }
+        if (stroke.smooth) {
+            pts = catmullRomSubdivideClosed(pts);
+        }
+        const int n = static_cast<int>(pts.size());
+        if (n < 3) {
+            return result;
+        }
+
+        // n + 1 ring points: the extra one repeats the first so the segment
+        // from the last point back to the start is covered by the band.
+        QVector<QPointF> leftEdge(n + 1);
+        QVector<QPointF> rightEdge(n + 1);
+        for (int i = 0; i <= n; ++i) {
+            const int idx = i % n;
+            const QPointF& pos = pts[idx].pos;
+            const QPointF tangent = pts[(idx + 1) % n].pos - pts[(idx - 1 + n) % n].pos;
+            const qreal len = qSqrt(tangent.x() * tangent.x() + tangent.y() * tangent.y());
+            QPointF unit(1.0, 0.0);
+            if (len > 1e-6) {
+                unit = QPointF(tangent.x() / len, tangent.y() / len);
+            }
+            const QPointF perp(-unit.y(), unit.x());
+            const qreal hw = stroke.baseThickness * pts[idx].pressure / 2.0;
+            leftEdge[i] = pos + perp * hw;
+            rightEdge[i] = pos - perp * hw;
+        }
+        result.polygon.reserve((n + 1) * 2);
+        for (int i = 0; i <= n; ++i) {
+            result.polygon << leftEdge[i];
+        }
+        for (int i = n; i >= 0; --i) {
+            result.polygon << rightEdge[i];
+        }
+        result.hasRoundCaps = false;
+        return result;
+    }
+
+    /**
+     * @brief Catmull-Rom smoothing for a closed ring (cyclic control points).
+     */
+    static QVector<StrokePoint> catmullRomSubdivideClosed(const QVector<StrokePoint>& points) {
+        const int n = static_cast<int>(points.size());
+        if (n < 3) {
+            return points;
+        }
+        QVector<StrokePoint> result;
+        result.reserve(n * CURVE_SUBDIVISIONS);
+        for (int i = 0; i < n; ++i) {
+            const StrokePoint& p0 = points[(i - 1 + n) % n];
+            const StrokePoint& p1 = points[i];
+            const StrokePoint& p2 = points[(i + 1) % n];
+            const StrokePoint& p3 = points[(i + 2) % n];
+            for (int s = 0; s < CURVE_SUBDIVISIONS; ++s) {
+                const qreal t = static_cast<qreal>(s) / CURVE_SUBDIVISIONS;
+                const qreal t2 = t * t;
+                const qreal t3 = t2 * t;
+                const qreal x = 0.5 * (2.0 * p1.pos.x()
+                    + (-p0.pos.x() + p2.pos.x()) * t
+                    + (2.0 * p0.pos.x() - 5.0 * p1.pos.x() + 4.0 * p2.pos.x() - p3.pos.x()) * t2
+                    + (-p0.pos.x() + 3.0 * p1.pos.x() - 3.0 * p2.pos.x() + p3.pos.x()) * t3);
+                const qreal y = 0.5 * (2.0 * p1.pos.y()
+                    + (-p0.pos.y() + p2.pos.y()) * t
+                    + (2.0 * p0.pos.y() - 5.0 * p1.pos.y() + 4.0 * p2.pos.y() - p3.pos.y()) * t2
+                    + (-p0.pos.y() + 3.0 * p1.pos.y() - 3.0 * p2.pos.y() + p3.pos.y()) * t3);
+                const qreal pr = 0.5 * (2.0 * p1.pressure
+                    + (-p0.pressure + p2.pressure) * t
+                    + (2.0 * p0.pressure - 5.0 * p1.pressure + 4.0 * p2.pressure - p3.pressure) * t2
+                    + (-p0.pressure + 3.0 * p1.pressure - 3.0 * p2.pressure + p3.pressure) * t3);
+                StrokePoint pt;
+                pt.pos = QPointF(x, y);
+                pt.pressure = qBound(0.1, pr, 1.0);
+                result.append(pt);
+            }
+        }
+        return result;
+    }
+
+    /**
      * @brief Build the filled polygon for a stroke (reusable for rendering and export).
      * @param stroke The stroke to convert.
      * @return StrokePolygonResult containing polygon and cap information.
@@ -305,13 +401,22 @@ public:
             }
             return result;
         }
+
+        // A closed outline is rendered as a wrapped band: no round end caps,
+        // and the seam is joined with cyclic tangents instead of two caps.
+        if (stroke.closed) {
+            return buildClosedStrokePolygon(stroke);
+        }
         
         // Smooth the stroke points with Catmull-Rom interpolation.
         // This inserts intermediate points along a smooth curve between each
         // pair of stored points, eliminating the visible polyline edges that
         // appear when zoomed in. For 2-point strokes (straight lines),
         // catmullRomSubdivide returns them unchanged.
-        const QVector<StrokePoint>& pts = catmullRomSubdivide(stroke.points);
+        const QVector<StrokePoint> smoothed = stroke.smooth
+            ? catmullRomSubdivide(stroke.points)
+            : stroke.points;
+        const QVector<StrokePoint>& pts = smoothed;
         const int n = static_cast<int>(pts.size());
         
         // Pre-calculate half-widths for each point

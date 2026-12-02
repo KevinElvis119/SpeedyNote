@@ -1223,6 +1223,23 @@ void MainWindow::setupUi() {
         }
         // qDebug() << "Toolbar: Straight line mode" << (enabled ? "enabled" : "disabled");
     });
+
+    // One-stroke shape snap. The setting is global (like the eraser undo
+    // grouping), so it is stored in QSettings and pushed into the viewport
+    // statics, which every existing and future viewport reads directly.
+    {
+        QSettings shapeSettings("SpeedyNote", "App");
+        DocumentViewport::setShapeSnapEnabled(
+            shapeSettings.value("tools/shapeSnapEnabled", true).toBool());
+        DocumentViewport::setShapeSnapHoldMs(
+            qBound(300, shapeSettings.value("tools/shapeSnapHoldMs", 500).toInt(), 800));
+        m_toolbar->setShapeSnapEnabled(DocumentViewport::shapeSnapEnabled());
+    }
+    connect(m_toolbar, &Toolbar::shapeSnapToggled, this, [](bool enabled) {
+        DocumentViewport::setShapeSnapEnabled(enabled);
+        QSettings shapeSettings("SpeedyNote", "App");
+        shapeSettings.setValue("tools/shapeSnapEnabled", enabled);
+    });
     connect(m_toolbar, &Toolbar::undoClicked, this, [this]() {
         if (DocumentViewport* vp = currentViewport()) {
             vp->undo();
