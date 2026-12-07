@@ -33,6 +33,17 @@ QString joinRemote(const QString& dir, const QString& relative)
     return dir + QLatin1Char('/') + relative;
 }
 
+/// Parent directory of a remote path, "" when the path is at the sync root.
+///
+/// QFileInfo(...).path() is not usable here: for "Note.snb" it returns ".",
+/// which would upload conflict copies to "./Note (conflict ...).snb" -- a path
+/// some servers normalise and others reject.
+QString remoteParentDir(const QString& remotePath)
+{
+    const int slash = remotePath.lastIndexOf(QLatin1Char('/'));
+    return slash > 0 ? remotePath.left(slash) : QString();
+}
+
 } // namespace
 
 SyncEngine::SyncEngine(SyncBackend* backend, SyncStateStore* state,
@@ -242,8 +253,7 @@ bool SyncEngine::resolveConflict(const QString& localBundleDir,
     //    remote is missing it while the local file exists.
     QString uploadError;
     const QString remoteConflictPath = joinRemote(
-        QFileInfo(remoteBundlePath).path(),
-        conflictName);
+        remoteParentDir(remoteBundlePath), conflictName);
     if (!uploadBundle(conflictDir, remoteConflictPath, stats, &uploadError)) {
         stats->addMessage(QStringLiteral("Conflict copy will be uploaded next time: %1")
                               .arg(uploadError));
