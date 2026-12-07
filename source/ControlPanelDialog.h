@@ -119,6 +119,13 @@ private:
     QLineEdit *syncRemoteRootEdit = nullptr;
     QLineEdit *syncFolderEdit = nullptr;
     QLineEdit *syncFolderSubdirEdit = nullptr;
+    QWidget *syncOneDriveGroup = nullptr;
+    QLineEdit *syncOneDriveClientIdEdit = nullptr;
+    QLineEdit *syncOneDriveTenantEdit = nullptr;
+    QCheckBox *syncOneDriveDeviceCodeCheck = nullptr;
+    QPushButton *syncOneDriveSignInButton = nullptr;
+    QPushButton *syncOneDriveSignOutButton = nullptr;
+    QLabel *syncOneDriveStatusLabel = nullptr;
     QCheckBox *syncSkipPdfsCheck = nullptr;
     QCheckBox *syncInsecureCheck = nullptr;
     QCheckBox *syncDryRunCheck = nullptr;
@@ -131,6 +138,11 @@ private:
     void onSyncBrowseFolder();
     void onSyncTestConnection();
     void onSyncNow();
+    void onSyncOneDriveSignIn();
+    void onSyncOneDriveSignOut();
+    void refreshSyncOneDriveStatus();
+    void showSyncDeviceCode(const QString& userCode, const QString& verificationUrl,
+                            const QString& message);
     void onSyncResetHistory();
     void applySyncConfig();
     Sync::SyncService::Config currentSyncConfig() const;

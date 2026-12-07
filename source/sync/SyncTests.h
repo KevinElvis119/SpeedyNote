@@ -18,6 +18,8 @@
 #include "SyncEngine.h"
 #include "SyncStateStore.h"
 #include "SyncTypes.h"
+#include "OneDriveAuth.h"
+#include "OneDriveBackend.h"
 #include "WebDavBackend.h"
 
 #include <QDateTime>
@@ -27,6 +29,7 @@
 #include <QFileInfo>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QSignalSpy>
 #include <QJsonParseError>
 #include <QSslSocket>
 #include <QTemporaryDir>
@@ -687,6 +690,317 @@ inline bool runWebDavTests(const QString& baseUrl, const QString& user,
         log("WEBDAV TESTS PASSED");
     } else {
         log("WEBDAV TESTS FAILED");
+    }
+    return allPassed;
+}
+
+
+// ===========================================================================
+// OneDrive (Microsoft Graph) end-to-end tests
+// ===========================================================================
+// Exercises the real OAuth device-code flow and the real Graph backend against
+// tools/test-graph-server.py, which replies on the same endpoints Microsoft
+// does. What this pins down without an Azure subscription:
+//
+//   * the device-code handshake, including surviving authorization_pending,
+//   * refresh-token handling when a token expires mid-run,
+//   * App Folder path addressing (`:/path:/children`, `:/content`),
+//   * the 4 MiB simple-upload limit and the upload session above it,
+//   * ETag-based change detection and the delta "nothing changed" gate,
+//   * conflict copies whose names contain spaces and parentheses, which is
+//     where path encoding gets interesting.
+//
+// A real-account smoke test is still required before release (token issuance
+// and permission consent cannot be faithfully mocked).
+inline bool runOneDriveTests(const QString& authorityBase, const QString& graphBase)
+{
+    using namespace detail;
+    bool allPassed = true;
+    auto check = [&allPassed](bool condition, const QString& what) {
+        if (!condition) {
+            log("FAIL  %s", what.toUtf8().constData());
+            allPassed = false;
+        } else {
+            log("ok    %s", what.toUtf8().constData());
+        }
+    };
+
+    QTemporaryDir tmp;
+    if (!tmp.isValid()) {
+        log("FAIL  cannot create a temp dir");
+        return false;
+    }
+    const QString deviceA = tmp.path() + QStringLiteral("/A");
+    const QString deviceB = tmp.path() + QStringLiteral("/B");
+    QDir().mkpath(deviceA);
+    QDir().mkpath(deviceB);
+
+    const QString profileKey = QStringLiteral("onedrive-test");
+    // Unique per run: the mock server is stateful for its lifetime, and a
+    // leftover notebook from an earlier run would look like a remote-only
+    // bundle and produce a conflict on the very first assertion.
+    const QString bundleName = QStringLiteral("Cloud-%1.snb")
+                                   .arg(QDateTime::currentMSecsSinceEpoch());
+
+    // --- 1. device-code sign-in ---------------------------------------
+    {
+        Sync::OneDriveAuth auth;
+        auth.setClientId(QStringLiteral("test-client-id"));
+        auth.setTenant(QStringLiteral("common"));
+        auth.setAuthorityBase(authorityBase);
+        auth.setGraphBase(graphBase);
+
+        QString deviceCode;
+        QString verificationUrl;
+        QObject::connect(&auth, &Sync::OneDriveAuth::deviceCodeReceived,
+                         [&](const QString& code, const QString& url, const QString&) {
+            deviceCode = code;
+            verificationUrl = url;
+        });
+
+        QString error;
+        const bool ok = auth.signIn(Sync::OneDriveAuth::Flow::DeviceCode, profileKey, &error);
+        check(ok, QStringLiteral("device-code sign-in: %1").arg(error));
+        check(!deviceCode.isEmpty(), QStringLiteral("the device code reached the UI (%1)")
+                                         .arg(deviceCode));
+        check(!verificationUrl.isEmpty(), QStringLiteral("verification URL received"));
+        check(auth.hasToken(), QStringLiteral("access token stored after sign-in"));
+        check(!auth.tokens().refreshToken.isEmpty(),
+              QStringLiteral("refresh token stored (offline_access)"));
+
+        // --- 2. refresh: force the token to look expired --------------
+        Sync::OneDriveAuth::Tokens stale = auth.tokens();
+        stale.expiresAt = QDateTime::currentDateTimeUtc().addSecs(-60);
+        auth.setTokens(stale);
+        QString refreshError;
+        check(auth.ensureValidToken(profileKey, &refreshError),
+              QStringLiteral("expired token refreshes: %1").arg(refreshError));
+        check(auth.tokens().accessToken != stale.accessToken,
+              QStringLiteral("refresh produced a new access token"));
+    }
+
+    // --- backend wired to the stored token ----------------------------
+    Sync::OneDriveAuth auth;
+    auth.setClientId(QStringLiteral("test-client-id"));
+    auth.setAuthorityBase(authorityBase);
+    auth.setGraphBase(graphBase);
+    auth.loadTokens(profileKey);
+
+    Sync::OneDriveBackend::Config backendConfig;
+    backendConfig.auth = &auth;
+    backendConfig.profileKey = profileKey;
+    backendConfig.timeoutMs = 20000;
+    Sync::OneDriveBackend backend(backendConfig);
+
+    QString error;
+    check(backend.testConnection(&error),
+          QStringLiteral("Graph app folder reachable: %1").arg(error));
+
+    // --- 3. create the sync root and upload --------------------------
+    check(backend.makeDirectory(QStringLiteral("SpeedyNote"), &error),
+          QStringLiteral("create folder over Graph: %1").arg(error));
+    check(backend.makeDirectory(QStringLiteral("SpeedyNote"), &error),
+          QStringLiteral("creating an existing folder is idempotent"));
+
+    Sync::SyncStateStore stateA(QStringLiteral("testgraph"),
+                                tmp.path() + QStringLiteral("/stateA.json"));
+    Sync::SyncStateStore stateB(QStringLiteral("testgraph"),
+                                tmp.path() + QStringLiteral("/stateB.json"));
+    stateA.load(nullptr);
+    stateB.load(nullptr);
+
+    Sync::SyncOptions options;
+    options.skipPdfs = true;
+
+    auto syncFrom = [&](const QString& deviceDir, Sync::SyncStateStore& state) {
+        Sync::SyncEngine engine(&backend, &state, options);
+        return engine.syncAll(deviceDir, QString(), nullptr, nullptr);
+    };
+
+    makeBundle(deviceA, bundleName, {QStringLiteral("p1"),
+                                                      QStringLiteral("p2")});
+    const auto uploadStats = syncFrom(deviceA, stateA);
+    check(uploadStats.errors == 0 && uploadStats.bundlesUploaded == 1,
+          QStringLiteral("upload a notebook through Graph: %1")
+              .arg(uploadStats.summary()));
+
+    QVector<SyncTypes::RemoteEntry> listed;
+    bool exists = false;
+    check(backend.listDirectory(bundleName, &exists, &listed, &error),
+          QStringLiteral("list a notebook through Graph: %1").arg(error));
+    check(exists && listed.size() == 3,
+          QStringLiteral("Graph listing returns manifest + 2 pages (got %1)").arg(listed.size()));
+
+    bool sawEtag = false;
+    for (const auto& entry : listed) {
+        if (!entry.etag.isEmpty()) sawEtag = true;
+    }
+    check(sawEtag, QStringLiteral("driveItems carry ETags"));
+
+    // --- 4. download on a second device ------------------------------
+    const auto downloadStats = syncFrom(deviceB, stateB);
+    check(downloadStats.errors == 0 && downloadStats.bundlesDownloaded == 1,
+          QStringLiteral("second device downloads through Graph"));
+    check(pageContents(deviceB, bundleName, QStringLiteral("p1"))
+              == pageContents(deviceA, bundleName, QStringLiteral("p1")),
+          QStringLiteral("downloaded page matches"));
+
+    // --- 5. upload session for a file above 4 MiB -------------------
+    {
+        // Driven through the engine, not straight through the backend: an
+        // out-of-band upload would leave the baseline behind and the next sync
+        // would (correctly) report a conflict.
+        QByteArray big(5 * 1024 * 1024, 'x');
+        const QString bigPath = deviceA + QLatin1Char('/') + bundleName + QStringLiteral("/pages/big.json");
+        check(writeFile(bigPath, big), QStringLiteral("write a 5 MiB page"));
+        touchManifest(deviceA, bundleName,
+                      QStringLiteral("2026-06-06T12:00:00"));
+        const auto bigStats = syncFrom(deviceA, stateA);
+        if (bigStats.errors != 0) {
+            log("5 MiB upload messages: %s",
+                bigStats.messages.join(QStringLiteral(" | ")).toUtf8().constData());
+        }
+        check(bigStats.errors == 0 && bigStats.filesUploaded >= 1,
+              QStringLiteral("engine uploads a 5 MiB page via upload session: %1")
+                  .arg(bigStats.summary()));
+        // The chunks must have reassembled to the original bytes, not to a
+        // truncated prefix.
+        QVector<SyncTypes::RemoteEntry> pageList;
+        bool pagesExist = false;
+        backend.listDirectory(bundleName + QStringLiteral("/pages"), &pagesExist,
+                              &pageList, &error);
+        qint64 remoteBigSize = -1;
+        for (const auto& entry : pageList) {
+            if (entry.relativePath.endsWith(QStringLiteral("big.json"))) {
+                remoteBigSize = entry.size;
+            }
+        }
+        check(remoteBigSize == big.size(),
+              QStringLiteral("uploaded 5 MiB file has the full size on the server (got %1, "
+                             "expected %2)").arg(remoteBigSize).arg(big.size()));
+    }
+
+    // --- 6. edit propagates ----------------------------------------
+    setPageContents(deviceA, bundleName, QStringLiteral("p1"),
+                    QByteArrayLiteral("{\"id\":\"p1\",\"strokes\":[\"graph-edit\"]}"));
+    touchManifest(deviceA, bundleName,
+                  QStringLiteral("2026-07-07T00:00:00"));
+    const auto editStats = syncFrom(deviceA, stateA);
+    check(editStats.errors == 0 && editStats.filesUploaded >= 1,
+          QStringLiteral("incremental edit uploads"));
+    const auto pullStats = syncFrom(deviceB, stateB);
+    check(pullStats.errors == 0 && pullStats.filesDownloaded >= 1,
+          QStringLiteral("other device pulls the edit"));
+    check(pageContents(deviceB, bundleName, QStringLiteral("p1"))
+              .contains("graph-edit"),
+          QStringLiteral("edit arrived through Graph"));
+
+    // --- 7. deletion ------------------------------------------------
+    QFile::remove(deviceA + QLatin1Char('/') + bundleName
+                  + QStringLiteral("/pages/p2.json"));
+    touchManifest(deviceA, bundleName,
+                  QStringLiteral("2026-07-08T00:00:00"));
+    const auto deleteStats = syncFrom(deviceA, stateA);
+    if (deleteStats.filesDeletedRemote < 1) {
+        log("delete step: %s", deleteStats.summary().toUtf8().constData());
+        log("delete step messages: %s",
+            deleteStats.messages.join(QStringLiteral(" | ")).toUtf8().constData());
+    }
+    check(deleteStats.errors == 0 && deleteStats.filesDeletedRemote >= 1,
+          QStringLiteral("page deletion reaches OneDrive (DELETE)"));
+    const auto deletePull = syncFrom(deviceB, stateB);
+    check(deletePull.filesDeletedLocal >= 1,
+          QStringLiteral("other device removes the deleted page"));
+
+    // --- 8. conflict copy, with spaces and parentheses in the name ---
+    setPageContents(deviceA, bundleName, QStringLiteral("p1"),
+                    QByteArrayLiteral("{\"id\":\"p1\",\"strokes\":[\"A-graph\"]}"));
+    touchManifest(deviceA, bundleName,
+                  QStringLiteral("2026-07-09T10:00:00"));
+    syncFrom(deviceA, stateA);
+
+    setPageContents(deviceB, bundleName, QStringLiteral("p1"),
+                    QByteArrayLiteral("{\"id\":\"p1\",\"strokes\":[\"B-graph\"]}"));
+    touchManifest(deviceB, bundleName,
+                  QStringLiteral("2026-07-09T10:05:00"));
+    const auto conflictStats = syncFrom(deviceB, stateB);
+    check(conflictStats.conflicts == 1,
+          QStringLiteral("conflict detected through Graph"));
+    check(conflictStats.errors == 0,
+          QStringLiteral("conflict resolution through Graph has no errors"));
+    const QString conflictDir = conflictStats.addedLocalBundles.value(0);
+    const QString conflictName = QFileInfo(conflictDir).fileName();
+    check(!conflictName.isEmpty() && conflictName.contains(QLatin1Char(' ')),
+          QStringLiteral("conflict copy name contains spaces: %1").arg(conflictName));
+    check(readFile(conflictDir + QStringLiteral("/pages/p1.json")).contains("B-graph"),
+          QStringLiteral("loser kept its version locally"));
+
+    // The preserved copy must have travelled to the server despite the spaces
+    // and parentheses in its name.
+    QVector<SyncTypes::RemoteEntry> conflictRemote;
+    bool conflictExists = false;
+    backend.listDirectory(conflictName, &conflictExists, &conflictRemote, &error);
+    check(conflictExists && !conflictRemote.isEmpty(),
+          QStringLiteral("conflict copy uploaded to OneDrive"));
+
+    const auto convergeA = syncFrom(deviceA, stateA);
+    check(convergeA.conflicts == 0 && convergeA.errors == 0,
+          QStringLiteral("first device converges"));
+    check(readFile(deviceA + QLatin1Char('/') + conflictName
+                   + QStringLiteral("/pages/p1.json")).contains("B-graph"),
+          QStringLiteral("first device received the conflict copy"));
+
+    // --- 9. delta gate ---------------------------------------------
+    {
+        int changed = 0;
+        QString deltaLink;
+        QString deltaError;
+        check(backend.deltaChanges(QString(), &changed, &deltaLink, &deltaError),
+              QStringLiteral("full delta enumeration: %1").arg(deltaError));
+        check(changed > 0 && !deltaLink.isEmpty(),
+              QStringLiteral("delta returns items and a cursor"));
+
+        int unchanged = -1;
+        QString sameLink;
+        check(backend.deltaChanges(deltaLink, &unchanged, &sameLink, &deltaError),
+              QStringLiteral("delta with a fresh cursor: %1").arg(deltaError));
+        check(unchanged == 0,
+              QStringLiteral("a fresh delta cursor reports no changes (got %1)").arg(unchanged));
+
+        // A remote change must light the cursor up again, which is what makes
+        // the "skip the run" gate correct.
+        QString etag;
+        check(backend.uploadFile(deviceA + QLatin1Char('/') + bundleName
+                                 + QStringLiteral("/document.json"),
+                                 bundleName + QStringLiteral("/document.json"),
+                                 &etag, &error),
+              QStringLiteral("remote write for the delta check"));
+        int afterChange = 0;
+        QString newerLink;
+        check(backend.deltaChanges(sameLink, &afterChange, &newerLink, &deltaError),
+              QStringLiteral("delta after a remote write: %1").arg(deltaError));
+        check(afterChange > 0,
+              QStringLiteral("a changed item is reported by delta (got %1)").arg(afterChange));
+    }
+
+    // --- 10. idempotence -------------------------------------------
+    // The delta check above deliberately wrote document.json behind the engine's
+    // back, so the first run has to absorb exactly that one download; the run
+    // after it must be a no-op.
+    const auto absorbStats = syncFrom(deviceA, stateA);
+    check(absorbStats.filesDownloaded == 1 && absorbStats.errors == 0,
+          QStringLiteral("the out-of-band write is absorbed in one download: %1")
+              .arg(absorbStats.summary()));
+
+    const auto againA = syncFrom(deviceA, stateA);
+    check(againA.filesUploaded == 0 && againA.filesDownloaded == 0
+              && againA.filesDeletedLocal == 0 && againA.filesDeletedRemote == 0,
+          QStringLiteral("re-sync is a no-op on device A: %1").arg(againA.summary()));
+
+    if (allPassed) {
+        log("ONEDRIVE TESTS PASSED");
+    } else {
+        log("ONEDRIVE TESTS FAILED");
     }
     return allPassed;
 }

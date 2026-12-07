@@ -979,6 +979,20 @@ static int runTests(const QString& testType)
         success = ShapeRecognizerTests::runAllTests();
     } else if (testType == "sync") {
         success = SyncTests::runAllTests();
+    } else if (testType == "sync-onedrive") {
+        // End-to-end OneDrive test against tools/test-graph-server.py:
+        //   python3 tools/test-graph-server.py --port 8770 &
+        //   SPEEDYNOTE_GRAPH_AUTHORITY=http://127.0.0.1:8770 \
+        //   SPEEDYNOTE_GRAPH_BASE=http://127.0.0.1:8770/v1.0 \
+        //     ./speedynote --test-sync-onedrive
+        const QString authority = qEnvironmentVariable("SPEEDYNOTE_GRAPH_AUTHORITY");
+        const QString graph = qEnvironmentVariable("SPEEDYNOTE_GRAPH_BASE");
+        if (authority.isEmpty() || graph.isEmpty()) {
+            std::fprintf(stderr, "SPEEDYNOTE_GRAPH_AUTHORITY and SPEEDYNOTE_GRAPH_BASE are not set\n");
+            success = false;
+        } else {
+            success = SyncTests::runOneDriveTests(authority, graph);
+        }
     } else if (testType == "sync-webdav") {
         // End-to-end WebDAV test; the target comes from the environment so the
         // CLI stays free of server-specific flags.
@@ -1375,6 +1389,8 @@ int main(int argc, char* argv[])
             testToRun = "sync";
         } else if (arg == "--test-sync-webdav") {
             testToRun = "sync-webdav";
+        } else if (arg == "--test-sync-onedrive") {
+            testToRun = "sync-onedrive";
         } else if (arg == "--test-shape") {
             testToRun = "shape";
         } else if (arg == "--test-actionbars") {

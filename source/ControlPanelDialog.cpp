@@ -39,6 +39,8 @@
 
 // Sync settings tab
 #include "sync/LocalFolderBackend.h"
+#include "sync/OneDriveAuth.h"
+#include "sync/OneDriveBackend.h"
 #include "sync/WebDavBackend.h"
 #include <QLocale>
 #include <QRegularExpression>
@@ -283,6 +285,9 @@ void ControlPanelDialog::loadSettings()
         syncSkipPdfsCheck->setChecked(config.skipPdfs);
         syncInsecureCheck->setChecked(config.allowInsecureTls);
         syncDryRunCheck->setChecked(config.dryRun);
+        syncOneDriveClientIdEdit->setText(config.oneDriveClientId);
+        syncOneDriveTenantEdit->setText(config.oneDriveTenant);
+        syncOneDriveDeviceCodeCheck->setChecked(config.oneDriveUseDeviceCode);
         updateSyncBackendVisibility(syncBackendCombo->currentIndex());
         syncStatusLabel->setText(config.enabled ? config.targetDescription()
                                                 : tr("Sync is disabled."));
@@ -1960,6 +1965,7 @@ void ControlPanelDialog::createSyncTab()
     syncBackendCombo = new QComboBox(syncTab);
     syncBackendCombo->addItem(tr("WebDAV server"), static_cast<int>(Sync::SyncService::Backend::WebDav));
     syncBackendCombo->addItem(tr("Synced folder"), static_cast<int>(Sync::SyncService::Backend::Folder));
+    syncBackendCombo->addItem(tr("OneDrive"), static_cast<int>(Sync::SyncService::Backend::OneDrive));
     backendRow->addWidget(syncBackendCombo, 1);
     layout->addLayout(backendRow);
 
@@ -1997,6 +2003,38 @@ void ControlPanelDialog::createSyncTab()
     syncFolderSubdirEdit->setPlaceholderText(QStringLiteral("SpeedyNote"));
     folderForm->addRow(tr("Subfolder:"), syncFolderSubdirEdit);
     layout->addWidget(syncFolderGroup);
+
+    // --- OneDrive form ---
+    syncOneDriveGroup = new QWidget(syncTab);
+    auto* oneDriveForm = new QFormLayout(syncOneDriveGroup);
+    oneDriveForm->setContentsMargins(0, 0, 0, 0);
+    syncOneDriveClientIdEdit = new QLineEdit(syncOneDriveGroup);
+    syncOneDriveClientIdEdit->setPlaceholderText(tr("Application (client) ID from the Azure portal"));
+    oneDriveForm->addRow(tr("Client ID:"), syncOneDriveClientIdEdit);
+    syncOneDriveTenantEdit = new QLineEdit(syncOneDriveGroup);
+    syncOneDriveTenantEdit->setPlaceholderText(QStringLiteral("common"));
+    syncOneDriveTenantEdit->setToolTip(
+        tr("\"common\" for personal and work accounts, or a tenant id for a single organisation."));
+    oneDriveForm->addRow(tr("Tenant:"), syncOneDriveTenantEdit);
+    syncOneDriveDeviceCodeCheck = new QCheckBox(
+        tr("Sign in with a code instead of a browser window"), syncOneDriveGroup);
+    syncOneDriveDeviceCodeCheck->setToolTip(
+        tr("Needed when a localhost redirect cannot reach the browser. "
+           "The graph app registration must allow public client flows."));
+    oneDriveForm->addRow(QString(), syncOneDriveDeviceCodeCheck);
+
+    auto* oneDriveAuthRow = new QHBoxLayout();
+    syncOneDriveSignInButton = new QPushButton(tr("Sign In"), syncOneDriveGroup);
+    syncOneDriveSignOutButton = new QPushButton(tr("Sign Out"), syncOneDriveGroup);
+    oneDriveAuthRow->addWidget(syncOneDriveSignInButton);
+    oneDriveAuthRow->addWidget(syncOneDriveSignOutButton);
+    oneDriveAuthRow->addStretch(1);
+    oneDriveForm->addRow(QString(), oneDriveAuthRow);
+    syncOneDriveStatusLabel = new QLabel(syncOneDriveGroup);
+    syncOneDriveStatusLabel->setWordWrap(true);
+    syncOneDriveStatusLabel->setStyleSheet("font-size: 11px; color: #7f8c8d;");
+    oneDriveForm->addRow(QString(), syncOneDriveStatusLabel);
+    layout->addWidget(syncOneDriveGroup);
 
     // --- Options shared by both backends ---
     syncSkipPdfsCheck = new QCheckBox(tr("Skip source PDFs (recommended: they are large)"), syncTab);
@@ -2036,6 +2074,10 @@ void ControlPanelDialog::createSyncTab()
             this, &ControlPanelDialog::onSyncNow);
     connect(syncResetButton, &QPushButton::clicked,
             this, &ControlPanelDialog::onSyncResetHistory);
+    connect(syncOneDriveSignInButton, &QPushButton::clicked,
+            this, &ControlPanelDialog::onSyncOneDriveSignIn);
+    connect(syncOneDriveSignOutButton, &QPushButton::clicked,
+            this, &ControlPanelDialog::onSyncOneDriveSignOut);
 
     tabWidget->addTab(syncTab, tr("Sync"));
 
@@ -2067,6 +2109,24 @@ void ControlPanelDialog::createSyncTab()
         }
         syncStatusLabel->setText(text);
     });
+    connect(service, &Sync::SyncService::oneDriveDeviceCode, this,
+            [this](const QString& userCode, const QString& verificationUrl,
+                   const QString& message) {
+        showSyncDeviceCode(userCode, verificationUrl, message);
+    });
+    connect(service, &Sync::SyncService::oneDriveSignedIn, this, [this]() {
+        refreshSyncOneDriveStatus();
+        if (syncStatusLabel) syncStatusLabel->setText(tr("Signed in to OneDrive."));
+    });
+    connect(service, &Sync::SyncService::oneDriveSignInFailed, this,
+            [this](const QString& error) {
+        refreshSyncOneDriveStatus();
+        if (syncStatusLabel) syncStatusLabel->setText(tr("OneDrive sign-in failed: %1").arg(error));
+    });
+    connect(service, &Sync::SyncService::oneDriveSignedOut, this, [this]() {
+        refreshSyncOneDriveStatus();
+        if (syncStatusLabel) syncStatusLabel->setText(tr("Signed out of OneDrive."));
+    });
     connect(service, &Sync::SyncService::syncFailed, this, [this](const QString& error) {
         if (syncNowButton) syncNowButton->setEnabled(true);
         if (syncStatusLabel) {
@@ -2092,6 +2152,16 @@ Sync::SyncService::Config ControlPanelDialog::currentSyncConfig() const
     if (syncSkipPdfsCheck) config.skipPdfs = syncSkipPdfsCheck->isChecked();
     if (syncInsecureCheck) config.allowInsecureTls = syncInsecureCheck->isChecked();
     if (syncDryRunCheck) config.dryRun = syncDryRunCheck->isChecked();
+    if (syncOneDriveClientIdEdit) {
+        config.oneDriveClientId = syncOneDriveClientIdEdit->text().trimmed();
+    }
+    if (syncOneDriveTenantEdit) {
+        const QString tenant = syncOneDriveTenantEdit->text().trimmed();
+        config.oneDriveTenant = tenant.isEmpty() ? QStringLiteral("common") : tenant;
+    }
+    if (syncOneDriveDeviceCodeCheck) {
+        config.oneDriveUseDeviceCode = syncOneDriveDeviceCodeCheck->isChecked();
+    }
     return config;
 }
 
@@ -2105,9 +2175,65 @@ void ControlPanelDialog::updateSyncBackendVisibility(int index)
 {
     const auto backend = static_cast<Sync::SyncService::Backend>(
         syncBackendCombo ? syncBackendCombo->itemData(index).toInt() : 0);
-    const bool webdav = backend == Sync::SyncService::Backend::WebDav;
-    if (syncWebDavGroup) syncWebDavGroup->setVisible(webdav);
-    if (syncFolderGroup) syncFolderGroup->setVisible(!webdav);
+    if (syncWebDavGroup) {
+        syncWebDavGroup->setVisible(backend == Sync::SyncService::Backend::WebDav);
+    }
+    if (syncFolderGroup) {
+        syncFolderGroup->setVisible(backend == Sync::SyncService::Backend::Folder);
+    }
+    if (syncOneDriveGroup) {
+        syncOneDriveGroup->setVisible(backend == Sync::SyncService::Backend::OneDrive);
+    }
+    refreshSyncOneDriveStatus();
+}
+
+void ControlPanelDialog::refreshSyncOneDriveStatus()
+{
+    if (!syncOneDriveStatusLabel) return;
+    Sync::SyncService* service = Sync::SyncService::instance();
+    if (service->isOneDriveSignedIn()) {
+        syncOneDriveStatusLabel->setText(tr("Signed in."));
+        if (syncOneDriveSignInButton) syncOneDriveSignInButton->setText(tr("Sign In Again"));
+        if (syncOneDriveSignOutButton) syncOneDriveSignOutButton->setEnabled(true);
+    } else {
+        syncOneDriveStatusLabel->setText(tr("Not signed in."));
+        if (syncOneDriveSignInButton) syncOneDriveSignInButton->setText(tr("Sign In"));
+        if (syncOneDriveSignOutButton) syncOneDriveSignOutButton->setEnabled(false);
+    }
+}
+
+void ControlPanelDialog::onSyncOneDriveSignIn()
+{
+    applySyncConfig();
+    // Sign-in must use the *saved* configuration, so persist first and only then
+    // start the flow.
+    Sync::SyncService* service = Sync::SyncService::instance();
+    if (syncStatusLabel) syncStatusLabel->setText(tr("Starting OneDrive sign-in..."));
+    service->signInOneDrive();
+}
+
+void ControlPanelDialog::onSyncOneDriveSignOut()
+{
+    Sync::SyncService::instance()->signOutOneDrive();
+    refreshSyncOneDriveStatus();
+}
+
+void ControlPanelDialog::showSyncDeviceCode(const QString& userCode,
+                                            const QString& verificationUrl,
+                                            const QString& message)
+{
+    // The code is short and the URL is short; a modal box is the right shape
+    // here because the user has to act in another window.
+    QString text = tr("To finish signing in, open:\n\n%1\n\nand enter this code:\n\n%2")
+                       .arg(verificationUrl, userCode);
+    if (!message.isEmpty()) {
+        text += QStringLiteral("\n\n") + message;
+    }
+    if (syncStatusLabel) {
+        syncStatusLabel->setText(tr("Waiting for the OneDrive sign-in (code %1)...").arg(userCode));
+    }
+    QDesktopServices::openUrl(QUrl(verificationUrl));
+    QMessageBox::information(this, tr("OneDrive Sign-In"), text);
 }
 
 void ControlPanelDialog::onSyncBrowseFolder()
@@ -2144,8 +2270,25 @@ void ControlPanelDialog::onSyncTestConnection()
         dav.allowInsecureTls = config.allowInsecureTls;
         Sync::WebDavBackend backend(dav);
         ok = backend.testConnection(&error);
-    } else {
+    } else if (config.backend == Sync::SyncService::Backend::Folder) {
         Sync::LocalFolderBackend backend(config.folderPath.trimmed());
+        ok = backend.testConnection(&error);
+    } else {
+        // Graph needs a live token, so reuse the service's stored one rather
+        // than starting an interactive flow from a "test" button.
+        Sync::OneDriveAuth auth;
+        auth.setClientId(config.oneDriveClientId.trimmed());
+        auth.setTenant(config.oneDriveTenant.trimmed());
+        const QString authorityOverride =
+            qEnvironmentVariable("SPEEDYNOTE_GRAPH_AUTHORITY");
+        if (!authorityOverride.isEmpty()) auth.setAuthorityBase(authorityOverride);
+        const QString graphOverride = qEnvironmentVariable("SPEEDYNOTE_GRAPH_BASE");
+        if (!graphOverride.isEmpty()) auth.setGraphBase(graphOverride);
+        auth.loadTokens(Sync::SyncService::profileKey(config));
+        Sync::OneDriveBackend::Config oneDrive;
+        oneDrive.auth = &auth;
+        oneDrive.profileKey = Sync::SyncService::profileKey(config);
+        Sync::OneDriveBackend backend(oneDrive);
         ok = backend.testConnection(&error);
     }
     syncStatusLabel->setText(ok ? tr("Connection OK.") : tr("Connection failed: %1").arg(error));

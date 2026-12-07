@@ -1072,6 +1072,9 @@ set(BATCH_SOURCES
 # needs OpenSSL libs for HTTPS (see the ANDROID section below).
 set(SYNC_SOURCES
     source/sync/SyncTypes.cpp
+    source/sync/SyncHttp.cpp
+    source/sync/OneDriveAuth.cpp
+    source/sync/OneDriveBackend.cpp
     source/sync/LocalFolderBackend.cpp
     source/sync/WebDavBackend.cpp
     source/sync/SyncStateStore.cpp

@@ -31,8 +31,9 @@ class SyncService : public QObject
 public:
     enum class Backend {
         WebDav,     ///< any WebDAV collection (Nextcloud, Synology, Jianguoyun, ...)
-        Folder      ///< a folder kept in sync by another client (OneDrive/Dropbox/
+        Folder,     ///< a folder kept in sync by another client (OneDrive/Dropbox/
                     ///< Nextcloud desktop, Syncthing, a NAS mount)
+        OneDrive    ///< Microsoft Graph app folder, OAuth 2.0
     };
 
     struct Config {
@@ -48,6 +49,14 @@ public:
         // Folder
         QString folderPath;             ///< root folder (e.g. a Drive/Dropbox folder)
         QString folderSubdir = QStringLiteral("SpeedyNote");
+
+        // OneDrive
+        /// Application (client) id of an Azure app registration with the
+        /// Files.ReadWrite.AppFolder permission. Public client (no secret).
+        QString oneDriveClientId;
+        QString oneDriveTenant = QStringLiteral("common");
+        /// Force the device-code flow instead of the browser + loopback one.
+        bool oneDriveUseDeviceCode = false;
 
         // Behaviour
         bool skipPdfs = true;           ///< do not transfer source PDFs (huge, device-local)
@@ -79,6 +88,13 @@ public:
     /// Ask the running sync to stop after the current file.
     void cancel();
 
+    // --- OneDrive sign-in ------------------------------------------------
+    bool isOneDriveSignedIn() const;
+    /// Start the interactive OAuth sign-in on a worker thread. Progress and the
+    /// device code (when that flow is used) arrive as signals.
+    void signInOneDrive();
+    void signOutOneDrive();
+
     /// Forget the recorded baselines for the current target. The next sync
     /// treats the two sides as unrelated, which is the intended way out of a
     /// baseline that has gone wrong (e.g. after restoring a backup).
@@ -95,12 +111,23 @@ signals:
     void syncFinished(const Sync::SyncStats& stats);
     void syncFailed(const QString& error);
 
+    /// Device-code flow needs the UI to show this code; the sign-in continues in
+    /// the background and polling is already running.
+    void oneDriveDeviceCode(const QString& userCode, const QString& verificationUrl,
+                            const QString& message);
+    void oneDriveSignedIn();
+    void oneDriveSignInFailed(const QString& error);
+    void oneDriveSignedOut();
+
     /// Emitted on the main thread after a run that added or changed notebooks,
     /// so the launcher can reload its timeline.
     void libraryChanged();
 
 private slots:
     void onWorkerProgress(const QString& message);
+    void onDeviceCode(const QString& userCode, const QString& verificationUrl,
+                      const QString& message);
+    void onSignInFinished(bool ok, const QString& error);
     void onWorkerFinished(const Sync::SyncStats& stats);
     void onWorkerFailed(const QString& error);
 
@@ -110,6 +137,7 @@ private:
     void finishRun();
 
     bool m_running = false;
+    bool m_signingIn = false;
     SyncStats m_lastStats;
     QString m_lastError;
     QString m_lastProgress;
