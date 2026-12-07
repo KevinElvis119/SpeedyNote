@@ -102,3 +102,7 @@ scripts/
 app_icon.rc
 packaging.iss
 android/app-resources/AndroidManifest.xml
+
+# Prebuilt OpenSSL for Android HTTPS (fetched by android/setup-route-c.sh).
+# Only the README is tracked; the .so files are build inputs, not sources.
+android/openssl/libs/

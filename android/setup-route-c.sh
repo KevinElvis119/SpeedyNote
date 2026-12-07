@@ -15,6 +15,8 @@
 #                                               lrelease/androiddeployqt)
 #   $HOME/opt/aqt-venv                          aqtinstall virtualenv
 #   $HOME/opt/speedynote-android-env.sh         environment to source before builds
+#   android/openssl/libs/<abi>/                   OpenSSL 3 for HTTPS sync (from
+#                                                 KDAB's android_openssl package)
 #
 # Notes:
 #   * Qt 6.9.3 is required by the project: 6.7.x crashes in the keyboard path and
@@ -189,6 +191,47 @@ if ! qt_android_ok || ! qt_host_ok; then
 fi
 
 # ---------------------------------------------------------------------------
+# 3b. OpenSSL for HTTPS (WebDAV / OneDrive sync)
+# ---------------------------------------------------------------------------
+# Qt's Android binaries do not include OpenSSL; the TLS backend plugin dlopens
+# libssl/libcrypto at runtime. Without them every https:// request fails, so
+# sync needs these libraries packaged into the APK.
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+OPENSSL_LIBS="$REPO_ROOT/android/openssl/libs"
+OPENSSL_ABIS=(arm64-v8a armeabi-v7a)
+
+openssl_ok() {
+    local abi
+    for abi in "${OPENSSL_ABIS[@]}"; do
+        [ -f "$OPENSSL_LIBS/$abi/libssl_3.so" ] \
+            && [ -f "$OPENSSL_LIBS/$abi/libcrypto_3.so" ] || return 1
+    done
+    return 0
+}
+
+if ! openssl_ok && [ "$VERIFY_ONLY" = false ]; then
+    log "Fetching OpenSSL 3 for Android -> $OPENSSL_LIBS"
+    tmp_dir="$(mktemp -d)"
+    # shellcheck disable=SC2064
+    trap "rm -rf '$tmp_dir'" EXIT
+    if curl -fsSL -o "$tmp_dir/android_openssl.zip" \
+        https://github.com/KDAB/android_openssl/archive/refs/heads/master.zip; then
+        unzip -q "$tmp_dir/android_openssl.zip" -d "$tmp_dir"
+        for abi in "${OPENSSL_ABIS[@]}"; do
+            mkdir -p "$OPENSSL_LIBS/$abi"
+            src="$tmp_dir/android_openssl-master/ssl_3/$abi"
+            if [ -f "$src/libssl_3.so" ]; then
+                cp -f "$src/libssl_3.so" "$src/libcrypto_3.so" "$OPENSSL_LIBS/$abi/"
+            fi
+        done
+        cp -f "$tmp_dir/android_openssl-master/LICENSE" \
+            "$REPO_ROOT/android/openssl/LICENSE" 2>/dev/null || true
+    else
+        warn "Could not download OpenSSL; HTTPS sync will be unavailable in the APK"
+    fi
+fi
+
+# ---------------------------------------------------------------------------
 # 4. Environment file
 # ---------------------------------------------------------------------------
 mkdir -p "$SOFTWARE_ROOT"
@@ -231,6 +274,7 @@ check "Qt android Svg"       test -f "$QT_ANDROID_DIR/lib/cmake/Qt6Svg/Qt6SvgCon
 check "Qt host androiddeployqt" test -x "$QT_HOST_DIR/bin/androiddeployqt"
 check "Qt host moc"             test -x "$QT_HOST_DIR/libexec/moc"
 check "env file"      test -f "$ENV_FILE"
+check "Android OpenSSL" test -f "$OPENSSL_LIBS/arm64-v8a/libssl_3.so"
 
 if [ "$status" -eq 0 ]; then
     log "Route C toolchain ready"
