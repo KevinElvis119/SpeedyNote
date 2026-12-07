@@ -1538,6 +1538,16 @@ void Launcher::showTimelineSelectModeHeader(int count)
     m_timelineSelectModeHeader->setVisible(true);
 }
 
+void Launcher::refreshLibraryViews()
+{
+    if (m_timelineModel) {
+        m_timelineModel->reload();
+    }
+    if (m_starredView) {
+        m_starredView->reload();
+    }
+}
+
 void Launcher::updateTimelineHeaderButtonIcons()
 {
     bool dark = isDarkMode();

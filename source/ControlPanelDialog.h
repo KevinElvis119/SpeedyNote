@@ -13,9 +13,11 @@
 #include <QTreeWidget>
 
 #include "ui/dialogs/KeyCaptureDialog.h"
+#include "sync/SyncService.h"   // SyncService::Config is a nested type
 
 // Forward declarations
 class MainWindow;
+class QLineEdit;
 
 /**
  * @brief Control Panel dialog for application settings.
@@ -104,6 +106,34 @@ private:
     QCheckBox *useSystemLanguageCheckbox;
     QComboBox *ocrLanguageCombo = nullptr;
     void createLanguageTab();
+
+    // === Sync tab ===
+    QWidget *syncTab = nullptr;
+    QCheckBox *syncEnabledCheck = nullptr;
+    QComboBox *syncBackendCombo = nullptr;
+    QWidget *syncWebDavGroup = nullptr;
+    QWidget *syncFolderGroup = nullptr;
+    QLineEdit *syncUrlEdit = nullptr;
+    QLineEdit *syncUserEdit = nullptr;
+    QLineEdit *syncPasswordEdit = nullptr;
+    QLineEdit *syncRemoteRootEdit = nullptr;
+    QLineEdit *syncFolderEdit = nullptr;
+    QLineEdit *syncFolderSubdirEdit = nullptr;
+    QCheckBox *syncSkipPdfsCheck = nullptr;
+    QCheckBox *syncInsecureCheck = nullptr;
+    QCheckBox *syncDryRunCheck = nullptr;
+    QPushButton *syncTestButton = nullptr;
+    QPushButton *syncNowButton = nullptr;
+    QPushButton *syncResetButton = nullptr;
+    QLabel *syncStatusLabel = nullptr;
+    void createSyncTab();
+    void updateSyncBackendVisibility(int index);
+    void onSyncBrowseFolder();
+    void onSyncTestConnection();
+    void onSyncNow();
+    void onSyncResetHistory();
+    void applySyncConfig();
+    Sync::SyncService::Config currentSyncConfig() const;
 
     // === Cache tab ===
     QWidget *cacheTab;

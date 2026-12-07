@@ -30,10 +30,16 @@
 #include <QDesktopServices>
 #include <QUrl>
 #include <QDir>
+#include <QFileDialog>
 #include <QFileInfo>
+#include <QLineEdit>
 #include <QSvgRenderer>
 #include <QPainter>
 #include <QCoreApplication>
+
+// Sync settings tab
+#include "sync/LocalFolderBackend.h"
+#include "sync/WebDavBackend.h"
 #include <QLocale>
 #include <QRegularExpression>
 #include <QHash>
@@ -176,6 +182,7 @@ ControlPanelDialog::ControlPanelDialog(MainWindow *mainWindow, QWidget *parent)
     createStylusTab();
 #endif
     createCacheTab();
+    createSyncTab();
     createAboutTab();
     
     // === Buttons ===
@@ -261,6 +268,25 @@ void ControlPanelDialog::done(int result)
 void ControlPanelDialog::loadSettings()
 {
     QSettings settings("SpeedyNote", "App");
+
+    if (syncTab) {
+        const Sync::SyncService::Config config = Sync::SyncService::loadConfig();
+        syncEnabledCheck->setChecked(config.enabled);
+        syncBackendCombo->setCurrentIndex(
+            syncBackendCombo->findData(static_cast<int>(config.backend)));
+        syncUrlEdit->setText(config.webDavUrl);
+        syncUserEdit->setText(config.webDavUsername);
+        syncPasswordEdit->setText(config.webDavPassword);
+        syncRemoteRootEdit->setText(config.webDavRoot);
+        syncFolderEdit->setText(config.folderPath);
+        syncFolderSubdirEdit->setText(config.folderSubdir);
+        syncSkipPdfsCheck->setChecked(config.skipPdfs);
+        syncInsecureCheck->setChecked(config.allowInsecureTls);
+        syncDryRunCheck->setChecked(config.dryRun);
+        updateSyncBackendVisibility(syncBackendCombo->currentIndex());
+        syncStatusLabel->setText(config.enabled ? config.targetDescription()
+                                                : tr("Sync is disabled."));
+    }
     
     // Load page size setting
     // Default: US Letter (816 × 1056 px at 96 DPI)
@@ -526,6 +552,9 @@ void ControlPanelDialog::applyChanges() {
             QString selectedLang = languageCombo->currentData().toString();
             settings.setValue("languageOverride", selectedLang);
         }
+
+        // ✅ Apply sync settings
+        applySyncConfig();
     }
 }
 */
@@ -1891,6 +1920,270 @@ void ControlPanelDialog::createAboutTab() {
     layout->addSpacing(10);
     
     tabWidget->addTab(aboutTab, tr("About"));
+}
+
+// ============================================================================
+// Sync tab
+// ============================================================================
+// Deliberately plain: a form, a status line and three buttons. The engine runs
+// on a worker thread, so this tab only ever starts a run and renders the
+// signals SyncService emits -- it never blocks the dialog.
+
+void ControlPanelDialog::createSyncTab()
+{
+    syncTab = new QWidget(this);
+    auto* layout = new QVBoxLayout(syncTab);
+    layout->addSpacing(12);
+
+    auto* title = new QLabel(tr("Synchronisation"), syncTab);
+    title->setAlignment(Qt::AlignCenter);
+    title->setStyleSheet("font-size: 18px; font-weight: bold;");
+    layout->addWidget(title);
+
+    auto* description = new QLabel(
+        tr("Keep your notebooks in sync through a WebDAV server (Nextcloud, "
+           "Synology, Jianguoyun, ...) or through a folder that another app "
+           "already syncs (OneDrive, Dropbox, Syncthing).\n\n"
+           "Notebooks open in the editor are skipped until you close them."),
+        syncTab);
+    description->setWordWrap(true);
+    description->setStyleSheet("font-size: 11px; color: #7f8c8d; padding: 0 12px;");
+    layout->addWidget(description);
+
+    layout->addSpacing(8);
+
+    syncEnabledCheck = new QCheckBox(tr("Enable sync"), syncTab);
+    layout->addWidget(syncEnabledCheck);
+
+    auto* backendRow = new QHBoxLayout();
+    backendRow->addWidget(new QLabel(tr("Type:"), syncTab));
+    syncBackendCombo = new QComboBox(syncTab);
+    syncBackendCombo->addItem(tr("WebDAV server"), static_cast<int>(Sync::SyncService::Backend::WebDav));
+    syncBackendCombo->addItem(tr("Synced folder"), static_cast<int>(Sync::SyncService::Backend::Folder));
+    backendRow->addWidget(syncBackendCombo, 1);
+    layout->addLayout(backendRow);
+
+    // --- WebDAV form ---
+    syncWebDavGroup = new QWidget(syncTab);
+    auto* davForm = new QFormLayout(syncWebDavGroup);
+    davForm->setContentsMargins(0, 0, 0, 0);
+    syncUrlEdit = new QLineEdit(syncWebDavGroup);
+    syncUrlEdit->setPlaceholderText(QStringLiteral("https://cloud.example.com/remote.php/dav/files/USER"));
+    davForm->addRow(tr("Address:"), syncUrlEdit);
+    syncUserEdit = new QLineEdit(syncWebDavGroup);
+    davForm->addRow(tr("Username:"), syncUserEdit);
+    syncPasswordEdit = new QLineEdit(syncWebDavGroup);
+    syncPasswordEdit->setEchoMode(QLineEdit::Password);
+    syncPasswordEdit->setPlaceholderText(tr("App password (not your account password if 2FA is on)"));
+    davForm->addRow(tr("Password:"), syncPasswordEdit);
+    syncRemoteRootEdit = new QLineEdit(syncWebDavGroup);
+    syncRemoteRootEdit->setPlaceholderText(QStringLiteral("SpeedyNote"));
+    davForm->addRow(tr("Server folder:"), syncRemoteRootEdit);
+    layout->addWidget(syncWebDavGroup);
+
+    // --- Folder form ---
+    syncFolderGroup = new QWidget(syncTab);
+    auto* folderForm = new QFormLayout(syncFolderGroup);
+    folderForm->setContentsMargins(0, 0, 0, 0);
+    auto* folderRow = new QHBoxLayout();
+    syncFolderEdit = new QLineEdit(syncFolderGroup);
+    syncFolderEdit->setPlaceholderText(tr("Folder kept in sync by OneDrive/Dropbox/..."));
+    folderRow->addWidget(syncFolderEdit, 1);
+    auto* browseButton = new QPushButton(tr("Browse..."), syncFolderGroup);
+    browseButton->setMaximumWidth(100);
+    folderRow->addWidget(browseButton);
+    folderForm->addRow(tr("Folder:"), folderRow);
+    syncFolderSubdirEdit = new QLineEdit(syncFolderGroup);
+    syncFolderSubdirEdit->setPlaceholderText(QStringLiteral("SpeedyNote"));
+    folderForm->addRow(tr("Subfolder:"), syncFolderSubdirEdit);
+    layout->addWidget(syncFolderGroup);
+
+    // --- Options shared by both backends ---
+    syncSkipPdfsCheck = new QCheckBox(tr("Skip source PDFs (recommended: they are large)"), syncTab);
+    syncSkipPdfsCheck->setChecked(true);
+    layout->addWidget(syncSkipPdfsCheck);
+    syncInsecureCheck = new QCheckBox(tr("Accept self-signed certificates"), syncTab);
+    layout->addWidget(syncInsecureCheck);
+    syncDryRunCheck = new QCheckBox(tr("Preview only (change nothing)"), syncTab);
+    layout->addWidget(syncDryRunCheck);
+
+    auto* buttonRow = new QHBoxLayout();
+    syncTestButton = new QPushButton(tr("Test Connection"), syncTab);
+    syncNowButton = new QPushButton(tr("Sync Now"), syncTab);
+    syncResetButton = new QPushButton(tr("Forget Sync History"), syncTab);
+    syncResetButton->setToolTip(
+        tr("Delete the record of what both sides agreed on. The next sync "
+           "re-compares everything; use it after restoring a backup."));
+    buttonRow->addWidget(syncTestButton);
+    buttonRow->addWidget(syncNowButton);
+    buttonRow->addStretch(1);
+    buttonRow->addWidget(syncResetButton);
+    layout->addLayout(buttonRow);
+
+    syncStatusLabel = new QLabel(syncTab);
+    syncStatusLabel->setWordWrap(true);
+    syncStatusLabel->setStyleSheet("font-size: 11px; color: #7f8c8d; padding: 0 4px;");
+    layout->addWidget(syncStatusLabel);
+    layout->addStretch(1);
+
+    connect(syncBackendCombo, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &ControlPanelDialog::updateSyncBackendVisibility);
+    connect(browseButton, &QPushButton::clicked,
+            this, &ControlPanelDialog::onSyncBrowseFolder);
+    connect(syncTestButton, &QPushButton::clicked,
+            this, &ControlPanelDialog::onSyncTestConnection);
+    connect(syncNowButton, &QPushButton::clicked,
+            this, &ControlPanelDialog::onSyncNow);
+    connect(syncResetButton, &QPushButton::clicked,
+            this, &ControlPanelDialog::onSyncResetHistory);
+
+    tabWidget->addTab(syncTab, tr("Sync"));
+
+    // Reflect a run that is already in progress when the dialog opens.
+    Sync::SyncService* service = Sync::SyncService::instance();
+    connect(service, &Sync::SyncService::syncStarted, this, [this]() {
+        if (syncNowButton) syncNowButton->setEnabled(false);
+        if (syncStatusLabel) syncStatusLabel->setText(tr("Syncing..."));
+    });
+    connect(service, &Sync::SyncService::syncProgress, this, [this](const QString& message) {
+        if (syncStatusLabel) syncStatusLabel->setText(message);
+    });
+    connect(service, &Sync::SyncService::syncFinished, this,
+            [this](const Sync::SyncStats& stats) {
+        if (syncNowButton) syncNowButton->setEnabled(true);
+        if (!syncStatusLabel) return;
+        QString text;
+        if (stats.errors > 0) {
+            text = tr("Finished with %1 error(s). %2").arg(stats.errors).arg(stats.summary());
+        } else if (!stats.hasChanges()) {
+            text = tr("Everything is up to date.");
+        } else {
+            text = tr("Sync finished: %1").arg(stats.summary());
+        }
+        if (stats.cancelled) text = tr("Sync cancelled. ") + text;
+        if (!stats.skippedBundles.isEmpty()) {
+            text += QLatin1Char(' ')
+                + tr("Skipped (open in editor): %1").arg(stats.skippedBundles.join(", "));
+        }
+        syncStatusLabel->setText(text);
+    });
+    connect(service, &Sync::SyncService::syncFailed, this, [this](const QString& error) {
+        if (syncNowButton) syncNowButton->setEnabled(true);
+        if (syncStatusLabel) {
+            syncStatusLabel->setText(tr("Sync failed: %1").arg(error));
+        }
+    });
+}
+
+Sync::SyncService::Config ControlPanelDialog::currentSyncConfig() const
+{
+    Sync::SyncService::Config config;
+    config.enabled = syncEnabledCheck && syncEnabledCheck->isChecked();
+    if (syncBackendCombo) {
+        config.backend = static_cast<Sync::SyncService::Backend>(
+            syncBackendCombo->currentData().toInt());
+    }
+    if (syncUrlEdit) config.webDavUrl = syncUrlEdit->text().trimmed();
+    if (syncUserEdit) config.webDavUsername = syncUserEdit->text().trimmed();
+    if (syncPasswordEdit) config.webDavPassword = syncPasswordEdit->text();
+    if (syncRemoteRootEdit) config.webDavRoot = syncRemoteRootEdit->text().trimmed();
+    if (syncFolderEdit) config.folderPath = syncFolderEdit->text().trimmed();
+    if (syncFolderSubdirEdit) config.folderSubdir = syncFolderSubdirEdit->text().trimmed();
+    if (syncSkipPdfsCheck) config.skipPdfs = syncSkipPdfsCheck->isChecked();
+    if (syncInsecureCheck) config.allowInsecureTls = syncInsecureCheck->isChecked();
+    if (syncDryRunCheck) config.dryRun = syncDryRunCheck->isChecked();
+    return config;
+}
+
+void ControlPanelDialog::applySyncConfig()
+{
+    if (!syncTab) return;
+    Sync::SyncService::saveConfig(currentSyncConfig());
+}
+
+void ControlPanelDialog::updateSyncBackendVisibility(int index)
+{
+    const auto backend = static_cast<Sync::SyncService::Backend>(
+        syncBackendCombo ? syncBackendCombo->itemData(index).toInt() : 0);
+    const bool webdav = backend == Sync::SyncService::Backend::WebDav;
+    if (syncWebDavGroup) syncWebDavGroup->setVisible(webdav);
+    if (syncFolderGroup) syncFolderGroup->setVisible(!webdav);
+}
+
+void ControlPanelDialog::onSyncBrowseFolder()
+{
+    const QString start = syncFolderEdit && !syncFolderEdit->text().trimmed().isEmpty()
+        ? syncFolderEdit->text().trimmed()
+        : QStandardPaths::writableLocation(QStandardPaths::HomeLocation);
+    const QString chosen = QFileDialog::getExistingDirectory(
+        this, tr("Select Sync Folder"), start, QFileDialog::ShowDirsOnly);
+    if (!chosen.isEmpty() && syncFolderEdit) {
+        syncFolderEdit->setText(chosen);
+    }
+}
+
+void ControlPanelDialog::onSyncTestConnection()
+{
+    applySyncConfig();
+    const Sync::SyncService::Config config = Sync::SyncService::loadConfig();
+    const QString validation = config.validationError();
+    if (!validation.isEmpty()) {
+        syncStatusLabel->setText(validation);
+        return;
+    }
+
+    // A connection test is one PROPFIND / stat, so doing it inline is fine and
+    // keeps the feedback immediate.
+    QString error;
+    bool ok = false;
+    if (config.backend == Sync::SyncService::Backend::WebDav) {
+        Sync::WebDavBackend::Config dav;
+        dav.baseUrl = config.webDavUrl.trimmed();
+        dav.username = config.webDavUsername;
+        dav.password = config.webDavPassword;
+        dav.allowInsecureTls = config.allowInsecureTls;
+        Sync::WebDavBackend backend(dav);
+        ok = backend.testConnection(&error);
+    } else {
+        Sync::LocalFolderBackend backend(config.folderPath.trimmed());
+        ok = backend.testConnection(&error);
+    }
+    syncStatusLabel->setText(ok ? tr("Connection OK.") : tr("Connection failed: %1").arg(error));
+}
+
+void ControlPanelDialog::onSyncNow()
+{
+    applySyncConfig();
+    Sync::SyncService::Config config = Sync::SyncService::loadConfig();
+    if (!config.enabled) {
+        // Ticking the box is part of "sync now" as far as the user is
+        // concerned; persisting the intent is friendlier than an error.
+        config.enabled = true;
+        syncEnabledCheck->setChecked(true);
+        Sync::SyncService::saveConfig(config);
+    }
+    if (syncNowButton) syncNowButton->setEnabled(false);
+    if (syncStatusLabel) syncStatusLabel->setText(tr("Starting..."));
+    Sync::SyncService::instance()->syncNow();
+}
+
+void ControlPanelDialog::onSyncResetHistory()
+{
+    applySyncConfig();
+    if (QMessageBox::question(
+            this, tr("Forget Sync History"),
+            tr("This deletes the record of which files both sides agreed on for "
+               "the current sync target.\n\nThe next sync compares everything "
+               "again and may create conflict copies. Continue?"),
+            QMessageBox::Yes | QMessageBox::No, QMessageBox::No) != QMessageBox::Yes) {
+        return;
+    }
+    QString error;
+    if (Sync::SyncService::instance()->resetSyncHistory(&error)) {
+        syncStatusLabel->setText(tr("Sync history cleared."));
+    } else {
+        syncStatusLabel->setText(error);
+    }
 }
 
 void ControlPanelDialog::createCacheTab() {

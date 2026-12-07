@@ -16,6 +16,7 @@
 
 #include "MainWindow.h"
 #include "ui/launcher/Launcher.h"
+#include "sync/SyncService.h"
 #include "platform/SystemNotification.h"
 #include "core/DocumentViewport.h"
 // CLI support (Desktop only). Excluded on HarmonyOS as well: Qt builds the app
@@ -576,6 +577,7 @@ static void applyAndroidFonts(QApplication& app)
 #include "objects/TextBoxObjectTests.h"
 #include "pdf/MuPdfExporterTests.h"
 #include "shapes/ShapeRecognizerTests.h"
+#include "sync/SyncTests.h"
 #include "ui/actionbars/ActionBarContainerTests.h"
 #include "ui/ToolbarButtonTestWidget.h"
 #include "ocr/OcrRasterTests.h"
@@ -794,6 +796,14 @@ static void loadTranslations(QApplication& app, QTranslator& translator)
 
 static void connectLauncherSignals(Launcher* launcher)
 {
+    // A sync run can add notebooks (downloads and conflict copies). The library
+    // is updated on the main thread by SyncService; the launcher only has to
+    // reload its models.
+#if !defined(Q_OS_ANDROID) && !defined(Q_OS_IOS) && !defined(Q_OS_HARMONY)
+    QObject::connect(Sync::SyncService::instance(), &Sync::SyncService::libraryChanged,
+                     launcher, [launcher]() { launcher->refreshLibraryViews(); });
+#endif
+
     // Helper to get or create MainWindow
     auto getMainWindow = [](Launcher* l) -> std::pair<MainWindow*, bool> {
         MainWindow* w = MainWindow::findExistingMainWindow();
@@ -967,6 +977,25 @@ static int runTests(const QString& testType)
         success = MuPdfExporterTests::runAllTests();
     } else if (testType == "shape") {
         success = ShapeRecognizerTests::runAllTests();
+    } else if (testType == "sync") {
+        success = SyncTests::runAllTests();
+    } else if (testType == "sync-webdav") {
+        // End-to-end WebDAV test; the target comes from the environment so the
+        // CLI stays free of server-specific flags.
+        //   python3 tools/test-webdav-server.py --root /tmp/dav --port 8765 &
+        //   SPEEDYNOTE_TEST_WEBDAV_URL=http://127.0.0.1:8765 \
+        //     ./speedynote --test-sync-webdav
+        const QString url = qEnvironmentVariable("SPEEDYNOTE_TEST_WEBDAV_URL");
+        const QString user = qEnvironmentVariable("SPEEDYNOTE_TEST_WEBDAV_USER");
+        const QString password = qEnvironmentVariable("SPEEDYNOTE_TEST_WEBDAV_PASSWORD");
+        if (url.isEmpty()) {
+            std::fprintf(stderr, "SPEEDYNOTE_TEST_WEBDAV_URL is not set\n");
+            success = false;
+        } else {
+            const bool insecure =
+                qEnvironmentVariableIntValue("SPEEDYNOTE_TEST_WEBDAV_INSECURE") == 1;
+            success = SyncTests::runWebDavTests(url, user, password, insecure);
+        }
     } else if (testType == "actionbars") {
         success = ActionBarContainerTests::runAllTests();
     } else if (testType == "ocr-raster") {
@@ -1342,6 +1371,10 @@ int main(int argc, char* argv[])
             testToRun = "textboxobject";
         } else if (arg == "--test-pdfexporter") {
             testToRun = "pdfexporter";
+        } else if (arg == "--test-sync") {
+            testToRun = "sync";
+        } else if (arg == "--test-sync-webdav") {
+            testToRun = "sync-webdav";
         } else if (arg == "--test-shape") {
             testToRun = "shape";
         } else if (arg == "--test-actionbars") {

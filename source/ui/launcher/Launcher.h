@@ -68,6 +68,15 @@ public:
      */
     void importFiles(const QStringList& snbxFiles);
 
+    /**
+     * @brief Reload the notebook timeline and starred views from NotebookLibrary.
+     *
+     * Needed when the library changes outside this widget -- a sync run that
+     * pulled a notebook from the server, for instance. The import path already
+     * refreshes the same two models after adding notebooks.
+     */
+    void refreshLibraryViews();
+
 signals:
     /**
      * @brief Emitted when a notebook is selected from the list.

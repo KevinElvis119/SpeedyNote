@@ -114,6 +114,12 @@ public:
      */
     explicit MainWindow(QWidget *parent = nullptr);
     virtual ~MainWindow();
+
+    /// Absolute bundle paths of every document currently open in this window.
+    /// Used by the sync engine to leave notebooks the user is editing alone:
+    /// replacing files under an open Document would desynchronise its in-memory
+    /// state and its next save would then mirror that state back to disk.
+    QStringList openDocumentPaths() const;
     
     // int getCurrentPageForCanvas(InkCanvas *canvas);  // MW1.4: Stub - returns 0
 

@@ -5095,6 +5095,26 @@ void MainWindow::switchToTabIndex(int index) {
 }
 
 
+QStringList MainWindow::openDocumentPaths() const
+{
+    QStringList paths;
+    if (!m_documentManager) {
+        return paths;
+    }
+    const int count = m_documentManager->documentCount();
+    for (int i = 0; i < count; ++i) {
+        Document* doc = m_documentManager->documentAt(i);
+        if (!doc) {
+            continue;
+        }
+        const QString path = m_documentManager->documentPath(doc);
+        if (!path.isEmpty()) {
+            paths.append(path);
+        }
+    }
+    return paths;
+}
+
 void MainWindow::toggleFullscreen() {
     bool goingFullscreen = !isFullScreen();
     if (goingFullscreen) {

@@ -1064,6 +1064,21 @@ set(BATCH_SOURCES
     source/batch/ExportQueueManager.cpp
 )
 
+# ============================================================================
+# Sync (WebDAV / folder synchronisation)
+# ============================================================================
+# Compiled on every platform: Qt Network is linked everywhere already, and the
+# engine itself is pure filesystem work. Only the Android build additionally
+# needs OpenSSL libs for HTTPS (see the ANDROID section below).
+set(SYNC_SOURCES
+    source/sync/SyncTypes.cpp
+    source/sync/LocalFolderBackend.cpp
+    source/sync/WebDavBackend.cpp
+    source/sync/SyncStateStore.cpp
+    source/sync/SyncEngine.cpp
+    source/sync/SyncService.cpp
+)
+
 # CLI module (Desktop only - headless batch operations)
 # Mobile platforms (Android/iOS) use launcher UI for batch operations instead.
 # HarmonyOS is excluded for a structural reason rather than a UX one: Qt builds
@@ -1193,6 +1208,7 @@ set(APP_SOURCES
         ${PDF_SOURCES}
     ${SHARING_SOURCES}
     ${BATCH_SOURCES}
+    ${SYNC_SOURCES}
     ${CLI_SOURCES}
     ${PLATFORM_SOURCES}
     ${ANDROID_PLATFORM_SOURCES}
@@ -1537,6 +1553,45 @@ elseif(ANDROID)
         ${MUPDF_LIBRARIES}
         log z
     )
+
+    # ------------------------------------------------------------------
+    # OpenSSL for HTTPS (sync)
+    # ------------------------------------------------------------------
+    # Qt's Android binaries do not ship OpenSSL: libQt6Network has TLS support
+    # compiled in, but the OpenSSL backend plugin loads libssl/libcrypto at
+    # runtime with dlopen() and logs "Failed to load libssl/libcrypto." when
+    # they are missing. Without them every https:// request fails, which would
+    # make WebDAV/OneDrive sync impossible on Android -- and silent about why.
+    #
+    # The prebuilt libraries come from KDAB's android_openssl package (see
+    # android/openssl/README.md); android/setup-route-c.sh downloads them, and
+    # they are .gitignore'd so the repository stays free of binaries.
+    set(SPEEDYNOTE_ANDROID_OPENSSL "${CMAKE_SOURCE_DIR}/android/openssl/libs")
+    if(EXISTS "${SPEEDYNOTE_ANDROID_OPENSSL}")
+        set(_ssl_libs "")
+        foreach(_abi arm64-v8a armeabi-v7a x86_64 x86)
+            set(_ssl_dir "${SPEEDYNOTE_ANDROID_OPENSSL}/${_abi}")
+            if(EXISTS "${_ssl_dir}/libssl_3.so")
+                list(APPEND _ssl_libs
+                    "${_ssl_dir}/libssl_3.so"
+                    "${_ssl_dir}/libcrypto_3.so")
+            endif()
+        endforeach()
+        if(_ssl_libs)
+            set_property(TARGET speedynote APPEND PROPERTY
+                QT_ANDROID_EXTRA_LIBS ${_ssl_libs})
+            message(STATUS "Android OpenSSL for HTTPS sync: ${_ssl_libs}")
+        else()
+            message(WARNING
+                "android/openssl/libs exists but holds no libssl_3.so; "
+                "HTTPS sync will fail on Android. Run android/setup-route-c.sh.")
+        endif()
+    else()
+        message(WARNING
+            "android/openssl/libs is missing, so HTTPS sync will fail on "
+            "Android (plain http:// still works). Run android/setup-route-c.sh "
+            "to download OpenSSL.")
+    endif()
 
 elseif(OHOS)
     # Must precede the UNIX branch, which would otherwise link Qt DBus.
