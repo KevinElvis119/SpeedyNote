@@ -179,6 +179,7 @@ Use the same Qt installation for CMake and qtpaths (set `QTPATHS` if needed).
 ```bash
 ./build-package.sh --appimage
 ./linux/test-appimage.sh  # requires pdfinfo from poppler-utils
+./linux/test-appimage-opengl.sh  # run in a Wayland session
 ```
 
 This builds incrementally in `build-appimage/`. To reuse a Release build from
@@ -187,6 +188,7 @@ The version comes from `tools/version.sh`. The AppImage and its SHA256 file
 appear at the repository root. After download, run `chmod +x SpeedyNote-*.AppImage`;
 pass `--appimage-extract-and-run` if FUSE is unavailable. The host must support
 the glibc symbols used by the build machine and bundled libraries.
+Wayland sessions use the host Wayland client libraries to match the EGL driver.
 
 AppImage-only builds do not download OCR data. For OCR, run both Linux fetch
 scripts (`linux/fetch-onnxruntime.sh`, `linux/fetch-ocr-models.sh`) before building.

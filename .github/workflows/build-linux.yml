@@ -510,7 +510,7 @@ jobs:
             libjbig2dec0-dev libgumbo-dev libmujs-dev zlib1g-dev libgl1-mesa-dev \
             libegl1-mesa-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
             libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
-            libwayland-dev libfontconfig1-dev fonts-dejavu-core
+            libwayland-dev libfontconfig1-dev fonts-dejavu-core weston libegl-mesa0 libgl1-mesa-dri
       - uses: jurplel/install-qt-action@v4
         with:
           version: '6.9.3'
@@ -527,6 +527,20 @@ jobs:
           ./build-package.sh --appimage
       - name: Verify checksum, PDF export and offscreen startup
         run: ./linux/test-appimage.sh
+      - name: Verify Wayland OpenGL with headless Weston and Mesa
+        run: |
+          export XDG_RUNTIME_DIR="$(mktemp -d)" WAYLAND_DISPLAY=wayland-ci
+          export LIBGL_ALWAYS_SOFTWARE=1
+          unset LD_LIBRARY_PATH QT_PLUGIN_PATH
+          weston --backend=headless-backend.so --socket="$WAYLAND_DISPLAY" --idle-time=0 >weston.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true; cat weston.log' EXIT
+          for i in {1..100}; do
+            [[ -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY" ]] && break
+            sleep 0.1
+          done
+          test -S "$XDG_RUNTIME_DIR/$WAYLAND_DISPLAY"
+          ./linux/test-appimage-opengl.sh
       - uses: actions/upload-artifact@v4
         with:
           name: SpeedyNote-AppImage-x86_64

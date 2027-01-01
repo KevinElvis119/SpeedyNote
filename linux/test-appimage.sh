@@ -5,6 +5,12 @@ image="SpeedyNote-$(./tools/version.sh appimage)-x86_64.AppImage"
 sha256sum -c "$image.sha256"
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT
+# Same-distro rendering alone cannot catch an older bundled Wayland ABI.
+(cd "$tmp" && "$OLDPWD/$image" --appimage-extract 'usr/lib/libwayland-*.so.*' >/dev/null)
+if compgen -G "$tmp/squashfs-root/usr/lib/libwayland-*.so.*" >/dev/null; then
+    echo "Bundled Wayland libraries may shadow host EGL dependencies" >&2
+    exit 1
+fi
 cp -R tests/notebooks/v3 "$tmp/sample"
 export HOME="$tmp" XDG_RUNTIME_DIR="$tmp" XDG_CONFIG_HOME="$tmp/config"
 export XDG_CACHE_HOME="$tmp/cache" XDG_DATA_HOME="$tmp/data"

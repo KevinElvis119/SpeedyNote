@@ -78,10 +78,10 @@ LD_LIBRARY_PATH="$u/lib:$qtlib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" \
 if grep 'not found' "$tmp/ldd"; then exit 1; fi
 awk '$2=="=>" && $3~/^\// {sub(/^.*=> /,""); sub(/ \(0x.*$/,""); print}' "$tmp/ldd" |
     sort -u | while IFS= read -r lib; do
-        # Leave glibc and the graphics driver stack to the host.
+        # Host Mesa EGL must use its own Wayland ABI, not the build host’s older client.
         case ${lib##*/} in
             libc.so.*|libdl.so.*|libm.so.*|librt.so.*|libresolv.so.*|libpthread.so.*|libutil.so.*|\
-            libGL*.so.*|libOpenGL.so.*|libEGL.so.*|libdrm*.so.*|libgbm.so.*|libvulkan.so.*) continue ;;
+            libGL*.so.*|libOpenGL.so.*|libEGL.so.*|libdrm*.so.*|libgbm.so.*|libvulkan.so.*|libwayland-*.so.*) continue ;;
         esac
         [[ "$lib" -ef "$u/lib/${lib##*/}" ]] || cp -L "$lib" "$u/lib/"
     done
