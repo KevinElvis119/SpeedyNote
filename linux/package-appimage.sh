@@ -61,6 +61,7 @@ chmod +x "$app/AppRun"
     for f in platforms/libqwayland*.so imageformats/libq{gif,ico,tiff,webp}.so \
         platforminputcontexts/lib{compose,ibus}*.so tls/*.so xcbglintegrations/*.so \
         wayland-{decoration-client,shell-integration}/*.so wayland-graphics-integration-client/*.so; do
+        [[ -f "$f" ]] || continue
         cp --parents "$f" "$u/plugins"
     done
     cd "$qml"
