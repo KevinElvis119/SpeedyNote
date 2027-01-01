@@ -198,8 +198,15 @@ If upstream replaces a continuous asset, review the new binary and update its
 pin before rebuilding.
 
 In GitHub Actions, manually run **Build SpeedyNote Linux Packages** on a branch
-with `appimage_only` selected for a test artifact. A pushed `v*` tag also attaches the tested AppImage and
-checksum to the release. The AppImage job uses Ubuntu 24.04 and Qt 6.9.3.
+with `appimage_only` selected for a test artifact. Manual runs do not publish.
+Push a new `v*` tag on the fork's integrated main branch to publish the tested
+AppImage and SHA256 alongside other release assets. Tags containing a hyphen
+are prereleases. The AppImage job uses Ubuntu 24.04 and Qt 6.9.3.
+
+On KevinElvis119/SpeedyNote, **Sync upstream main** merges alpha-liu-01/main
+daily at 19:17 UTC or on manual dispatch from main. It preserves fork commits,
+stops on conflicts and never copies upstream tags. Synchronization does not
+publish a release.
 
 ### Detailed Build Guides
 

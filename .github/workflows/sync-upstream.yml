@@ -1,0 +1,34 @@
+name: Sync upstream main
+
+on:
+  schedule:
+    - cron: '17 19 * * *' # 03:17 Asia/Shanghai
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream-main
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.repository == 'KevinElvis119/SpeedyNote' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Merge upstream without resetting fork commits or copying tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          repo="repos/$GITHUB_REPOSITORY"
+          upstream=alpha-liu-01/SpeedyNote
+          test "$(gh api "$repo" --jq .parent.full_name)" = "$upstream"
+          if ! result=$(gh api --method POST "$repo/merge-upstream" -f branch=main --jq .message); then
+            echo "::error::Upstream sync failed. For HTTP 409, resolve conflicts manually. No force push was attempted."
+            exit 1
+          fi
+          echo "$result" | tee -a "$GITHUB_STEP_SUMMARY"
