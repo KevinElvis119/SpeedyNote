@@ -34,6 +34,7 @@ show_usage() {
     echo "  --rpm, -rpm       Create .rpm package for Red Hat/Fedora/SUSE"
     echo "  --arch, -arch     Create .pkg.tar.zst package for Arch Linux"
     echo "  --apk, -apk       Create .apk package for Alpine Linux"
+    echo "  --appimage        Create a Linux x86_64 AppImage and SHA256 checksum"
     echo "  --all             Create packages for all supported distributions"
     echo "  --help, -h        Show this help message"
     echo
@@ -64,8 +65,13 @@ while [[ $# -gt 0 ]]; do
             AUTO_DETECT=false
             shift
             ;;
+        --appimage)
+            PACKAGE_FORMATS+=("appimage")
+            AUTO_DETECT=false
+            shift
+            ;;
         --all)
-            PACKAGE_FORMATS=("deb" "rpm" "arch" "apk")
+            PACKAGE_FORMATS=("deb" "rpm" "arch" "apk" "appimage")
             AUTO_DETECT=false
             shift
             ;;
@@ -454,6 +460,15 @@ check_packaging_dependencies() {
     MISSING_DEPS=()
     
     case $format in
+        appimage)
+            if [[ $(uname -m) != x86_64 ]] || ! getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
+                echo "AppImage requires x86_64 Linux with glibc." >&2
+                return 1
+            fi
+            for tool in cmake curl sha256sum ldd; do
+                command_exists "$tool" || MISSING_DEPS+=("$tool")
+            done
+            ;;
         deb)
             if ! command_exists dpkg-deb; then
                 MISSING_DEPS+=("dpkg-dev")
@@ -1284,6 +1299,9 @@ show_package_info() {
     for format in "${PACKAGE_FORMATS[@]}"; do
         use_version "$format"
         case $format in
+            appimage)
+                echo "AppImage: SpeedyNote-${PKGVER}-x86_64.AppImage (+ .sha256)"
+                ;;
             deb)
                 if [[ -f "${PKGNAME}_${PKGVER}-${PKGREL}_$(dpkg --print-architecture).deb" ]]; then
                     echo -e "DEB: ${PKGNAME}_${PKGVER}-${PKGREL}_$(dpkg --print-architecture).deb ($(du -h "${PKGNAME}_${PKGVER}-${PKGREL}_$(dpkg --print-architecture).deb" | cut -f1))"
@@ -1359,6 +1377,18 @@ main() {
         ensure_ocr_deps
     fi
 
+    # An AppImage-only run keeps an incremental CMake tree (including Ninja).
+    # When also building a deb, reuse the existing glibc build instead.
+    local app_build=${APPIMAGE_BUILD_DIR:-build-appimage}
+    if [[ " ${PACKAGE_FORMATS[*]} " == *" appimage "* ]]; then
+        if [[ " ${PACKAGE_FORMATS[*]} " == *" deb "* ]]; then
+            app_build=build
+        else
+            cmake -S . -B "$app_build" -DCMAKE_BUILD_TYPE=Release -DSPEEDYNOTE_QUICK=ON
+            cmake --build "$app_build" --target speedynote --parallel "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
+        fi
+    fi
+
     # Step 3: Build project (needed for DEB and APK which use pre-built binary)
     # RPM and Arch build from source in their respective build systems
     if [[ " ${PACKAGE_FORMATS[*]} " =~ " deb " ]]; then
@@ -1367,7 +1397,7 @@ main() {
     elif [[ " ${PACKAGE_FORMATS[*]} " =~ " apk " ]]; then
         # apk-only: musl host, OCR forced off (prebuilt ORT is glibc).
         build_project off
-    else
+    elif [[ " ${PACKAGE_FORMATS[*]} " != *" appimage "* ]]; then
         echo -e "${YELLOW}Skipping pre-build (target formats build from source)${NC}"
     fi
     
@@ -1375,6 +1405,9 @@ main() {
     for format in "${PACKAGE_FORMATS[@]}"; do
         use_version "$format"
         case $format in
+            appimage)
+                ./linux/package-appimage.sh "$app_build" "$PKGVER"
+                ;;
             deb)
                 create_deb_package
                 ;;
@@ -1391,7 +1424,7 @@ main() {
     done
     
     # Step 5: Cleanup
-    cleanup
+    if [[ "${PACKAGE_FORMATS[*]}" != appimage ]]; then cleanup; fi
     
     # Step 6: Show final information
     show_package_info

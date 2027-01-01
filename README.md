@@ -170,6 +170,35 @@ cd SpeedyNote
 # Or build packages: ./build-package.sh
 ```
 
+### Linux AppImage (x86_64, glibc)
+
+Use the Linux GUI build dependencies (Qt 6.9+ with Quick and Gui private
+headers, Shader Tools, SVG and MuPDF), plus curl and GNU coreutils.
+Use the same Qt installation for CMake and qtpaths (set `QTPATHS` if needed).
+
+```bash
+./build-package.sh --appimage
+./linux/test-appimage.sh  # requires pdfinfo from poppler-utils
+```
+
+This builds incrementally in `build-appimage/`. To reuse a Release build from
+`./compile.sh`, run `APPIMAGE_BUILD_DIR=build ./build-package.sh --appimage`.
+The version comes from `tools/version.sh`. The AppImage and its SHA256 file
+appear at the repository root. After download, run `chmod +x SpeedyNote-*.AppImage`;
+pass `--appimage-extract-and-run` if FUSE is unavailable. The host must support
+the glibc symbols used by the build machine and bundled libraries.
+
+AppImage-only builds do not download OCR data. For OCR, run both Linux fetch
+scripts (`linux/fetch-onnxruntime.sh`, `linux/fetch-ocr-models.sh`) before building.
+For offline packaging, set `APPIMAGE_TOOLS_DIR` to a directory containing
+`appimagetool` and `runtime` matching the SHA256 pins in `linux/package-appimage.sh`.
+If upstream replaces a continuous asset, review the new binary and update its
+pin before rebuilding.
+
+In GitHub Actions, manually run **Build SpeedyNote Linux Packages** on a branch
+with `appimage_only` selected for a test artifact. A pushed `v*` tag also attaches the tested AppImage and
+checksum to the release. The AppImage job uses Ubuntu 24.04 and Qt 6.9.3.
+
 ### Detailed Build Guides
 
 - [Windows Build Guide](./docs/build_docs/SpeedyNote_Windows_Build_en.md)

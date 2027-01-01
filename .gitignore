@@ -105,3 +105,6 @@ scripts/
 app_icon.rc
 packaging.iss
 android/app-resources/AndroidManifest.xml
+/build-appimage/
+/SpeedyNote-*.AppImage
+/SpeedyNote-*.AppImage.sha256

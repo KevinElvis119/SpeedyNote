@@ -4,7 +4,12 @@ on:
   push:
     tags:
       - 'v*'  # Trigger on version tags (e.g., v1.2.1, v2.0.0-beta)
-  workflow_dispatch:  # Allow manual trigger  
+  workflow_dispatch:
+    inputs:
+      appimage_only:
+        description: Build only the x86_64 AppImage
+        type: boolean
+        default: false
 
 # Required for release uploads
 permissions:
@@ -28,6 +33,7 @@ jobs:
   #      and FAILS the build if anything is missing — so a broken .deb
   #      can never be uploaded.
   build-deb:
+    if: github.event_name != 'workflow_dispatch' || !inputs.appimage_only
     name: Build DEB Package (amd64, Debian 12 base)
     runs-on: ubuntu-24.04
     container:
@@ -237,6 +243,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   build-deb-arm64:
+    if: github.event_name != 'workflow_dispatch' || !inputs.appimage_only
     name: Build DEB Package (arm64, Debian 12 base)
     runs-on: ubuntu-24.04-arm
     container:
@@ -424,6 +431,7 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
   build-rpm:
+    if: github.event_name != 'workflow_dispatch' || !inputs.appimage_only
     name: Build RPM Package (Fedora/RHEL)
     runs-on: ubuntu-24.04
     container:
@@ -483,3 +491,67 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
+
+  build-appimage:
+    name: Build and test AppImage (x86_64)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install MuPDF and Qt runtime dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build pkg-config curl file poppler-utils \
+            libmupdf-dev libharfbuzz-dev libfreetype-dev libjpeg-dev libopenjp2-7-dev \
+            libjbig2dec0-dev libgumbo-dev libmujs-dev zlib1g-dev libgl1-mesa-dev \
+            libegl1-mesa-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 \
+            libxcb-keysyms1 libxcb-shape0 libxcb-xinerama0 libxcb-xkb1 \
+            libwayland-dev libfontconfig1-dev fonts-dejavu-core
+      - uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.9.3'
+          host: linux
+          target: desktop
+          modules: qtshadertools
+          cache: true
+      - name: Build AppImage
+        env:
+          CMAKE_GENERATOR: Ninja
+          CMAKE_BUILD_PARALLEL_LEVEL: '4'
+        run: |
+          export QTPATHS="$QT_ROOT_DIR/bin/qtpaths"
+          ./build-package.sh --appimage
+      - name: Verify checksum, PDF export and offscreen startup
+        run: ./linux/test-appimage.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpeedyNote-AppImage-x86_64
+          if-no-files-found: error
+          path: |
+            SpeedyNote-*-x86_64.AppImage
+            SpeedyNote-*-x86_64.AppImage.sha256
+
+  release-appimage:
+    name: Attach AppImage to tagged release
+    needs: build-appimage
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: SpeedyNote-AppImage-x86_64
+      - name: Verify downloaded artifact
+        run: sha256sum -c SpeedyNote-*-x86_64.AppImage.sha256
+      - uses: softprops/action-gh-release@v2
+        with:
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true
+          files: |
+            SpeedyNote-*-x86_64.AppImage
+            SpeedyNote-*-x86_64.AppImage.sha256

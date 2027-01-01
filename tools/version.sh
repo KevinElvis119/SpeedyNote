@@ -13,10 +13,10 @@ if [ -z "$number" ]; then
 fi
 
 case "${1:-}" in
-    "")      between="-" ;;
+    ""|appimage) between="-" ;;
     deb|rpm) between="~" ;;
     arch)    between="" ;;
     apk)     between="_" ;;
-    *)       echo "Usage: $0 [deb|rpm|arch|apk]" >&2; exit 1 ;;
+    *)       echo "Usage: $0 [deb|rpm|arch|apk|appimage]" >&2; exit 1 ;;
 esac
 echo "${number}${pre:+${between}${pre}}"
